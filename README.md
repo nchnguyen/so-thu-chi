@@ -77,7 +77,8 @@ Gửi ảnh chụp màn hình giao dịch vào nhóm, bot đọc bằng Claude r
 
 - `server/reader.js` đọc ảnh thành bản nháp; `server/intake.js` quyết định ghi, hỏi lại hay bỏ qua, và chống ghi trùng; `server/telegram.js` là phần trò chuyện.
 - Bot tự lấy tin từ Telegram, không cần webhook hay mở cổng. Chỉ chạy một bản app cho mỗi mã bot.
-- Chỉ nhận ảnh từ `TELEGRAM_CHAT` và `TELEGRAM_USERS`. App không lưu ảnh; ảnh có đi qua Telegram và Anthropic.
+- Chỉ nhận ảnh từ `TELEGRAM_CHAT` và `TELEGRAM_USERS`. App không lưu ảnh; ảnh có đi qua Telegram và Anthropic, và DeepSeek khi phải dùng dự phòng.
+- Có `DEEPSEEK_API_KEY` thì khi Claude lỗi hoặc hết tiền, DeepSeek đọc thay; khoản đó chỉ được ghi sau khi người dùng xem lại và bấm Ghi.
 
 Cài đặt:
 
@@ -87,4 +88,4 @@ Cài đặt:
 
 Ngân hàng có cả tài khoản lẫn thẻ trả sau: đặt cột `pair` của hai dòng trong bảng `wallets` trỏ vào nhau thì mỗi lần chuyển tiền sang đó bot đều hỏi lại.
 
-So các model trên ảnh thật: `node scripts/thu-anh.mjs <thư mục ảnh>`.
+So Claude với DeepSeek trên ảnh thật (khóa chỉ dùng trong lần chạy đó): `node scripts/thu-anh.mjs <thư mục ảnh>`.

@@ -91,24 +91,25 @@ export function createIntake(db, { today = todayVN } = {}) {
           d AS (DELETE FROM intake WHERE user_id = $1 AND id = $${at + 4}), a AS (DELETE FROM items WHERE user_id = $1 AND id = $${at + 4}), b AS (DELETE FROM moves WHERE user_id = $1 AND id = $${at + 4})
         INSERT INTO intake (user_id, id, source, ref, time) SELECT user_id, id, $${at + 1}, $${at + 2}, $${at + 3} FROM r`, ...Object.values(f), source, ref, time, old);
     };
-    const saved = (id, text) => ({ status: 'saved', id, text: `Đã ghi ${text}, ngày ${showDate(date)}.` }), called = name ? ', ' + name : '';
+    // draft.check là câu giải thích vì sao cần xem lại: bản nháp do model dự phòng đọc thì người dùng xem đủ nội dung rồi mới ghi
+    const put = async (id, table, row, text) => {
+      if (draft.check) return { ...ask(`${draft.check}\nKiểm tra trước khi ghi: ${text}, ngày ${showDate(date)}.`, ['confirm']), check: true };
+      await save(id, table, row);
+      return { status: 'saved', id, text: `Đã ghi ${text}, ngày ${showDate(date)}.` };
+    }, called = name ? ', ' + name : '';
     if (kind === 'chuyen') {
-      await save(bare, 'moves', { kind: 'chuyen', date, wallet: from.id, to_wallet: to.id, amount: fmt(n), value: n });
-      return saved(bare, `chuyển tiền ${fmt(n)}, ${from.name} sang ${to.name}`);
+      return put(bare, 'moves', { kind: 'chuyen', date, wallet: from.id, to_wallet: to.id, amount: fmt(n), value: n }, `chuyển tiền ${fmt(n)}, ${from.name} sang ${to.name}`);
     }
     if (from.kind === 'credit') { // quẹt thẻ thì tăng nợ, hoàn tiền thì giảm nợ
       const back = kind === 'thu', v = back ? -n : n;
-      await save(bare, 'moves', { kind: back ? 'lech' : 'mua', date, wallet: from.id, to_wallet: null, amount: back ? String(v) : fmt(v), value: v });
-      return saved(bare, back ? `hoàn tiền ${fmt(n)}${called}, giảm nợ ${from.name}` : `Chi ${fmt(n)}${called}, cộng vào nợ ${from.name}`);
+      return put(bare, 'moves', { kind: back ? 'lech' : 'mua', date, wallet: from.id, to_wallet: null, amount: back ? String(v) : fmt(v), value: v }, back ? `hoàn tiền ${fmt(n)}${called}, giảm nợ ${from.name}` : `Chi ${fmt(n)}${called}, cộng vào nợ ${from.name}`);
     }
     // q-: khoản một lần, không chép sang tháng sau
     const id = 'q-' + bare, item = { month: date.slice(0, 7), type: kind === 'thu' ? 'thu' : 'chi', amount: fmt(n), value: n, paid: date, wallet: from.id };
     if (kind === 'tra_the') {
-      await save(id, 'items', { ...item, name: 'Trả ' + to.name, card: to.id });
-      return saved(id, `Chi ${fmt(n)}, trả ${to.name} từ ${from.name}`);
+      return put(id, 'items', { ...item, name: 'Trả ' + to.name, card: to.id }, `Chi ${fmt(n)}, trả ${to.name} từ ${from.name}`);
     }
-    await save(id, 'items', item);
-    return saved(id, `${kind === 'thu' ? 'Thu' : 'Chi'} ${fmt(n)}${called}, ${from.name}`);
+    return put(id, 'items', item, `${kind === 'thu' ? 'Thu' : 'Chi'} ${fmt(n)}${called}, ${from.name}`);
   }
 
   return {

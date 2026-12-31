@@ -1,5 +1,5 @@
 #!/bin/sh
-# Nhập mã bot Telegram và khóa Claude API vào .env. Chữ gõ vào không hiện ra và không nằm trong lịch sử lệnh.
+# Nhập mã bot Telegram khóa Claude API và khóa DeepSeek API vào .env. Chữ gõ vào không hiện ra và không nằm trong lịch sử lệnh.
 set -eu
 cd "$(dirname "$0")/.."
 [ -f .env ] || { echo "Chưa có file .env."; exit 1; }
@@ -14,3 +14,4 @@ ask() { # tên biến, câu hỏi, mẫu hợp lệ
 }
 ask TELEGRAM_TOKEN "Mã bot Telegram" '^[0-9]+:[A-Za-z0-9_-]{30,}$'
 ask ANTHROPIC_API_KEY "Khóa Claude API" '^sk-ant-[A-Za-z0-9_-]{20,}$'
+ask DEEPSEEK_API_KEY "Khóa DeepSeek API, để dự phòng" '^sk-[A-Za-z0-9]{20,}$'

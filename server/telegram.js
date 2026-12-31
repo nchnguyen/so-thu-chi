@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { calc } from '../public/calc.js';
 import { fmt, todayVN } from './intake.js';
+import { trouble } from './reader.js';
 
 /* Bot Telegram: nhận ảnh, đọc bằng reader.js, ghi bằng intake.js, rồi cho Sửa hoặc Hoàn tác.
    Bot tự hỏi Telegram lấy tin mới nên không cần mở địa chỉ nào ra Internet.
@@ -60,11 +61,12 @@ export function createBot({ db, token, chat, users = [], email, intake, read, to
     const days = () => [[b('Hôm nay', 'd', '0'), b('Hôm qua', 'd', '1'), b('Ngày khác', 'e', 'date')]];
     if (menu) {
       const sub = { kind: kinds, account: () => banks('account'), to_account: () => banks('to_account'), date: days }[menu];
-      return { text: d.good.text + (sub ? '\nChọn lại:' : '\nSửa phần nào?'), keys: [...(sub ? sub() : rows([b('Số tiền', 'e', 'amount'), b('Ngày', 'e', 'days'), ...(two(d.draft.kind) ? [] : [b('Tên khoản', 'e', 'name')]), b('Loại', 'e', 'kind'),
+      return { text: (d.good?.text ?? r.text) + (sub ? '\nChọn lại:' : '\nSửa phần nào?'), keys: [...(sub ? sub() : rows([b('Số tiền', 'e', 'amount'), b('Ngày', 'e', 'days'), ...(two(d.draft.kind) ? [] : [b('Tên khoản', 'e', 'name')]), b('Loại', 'e', 'kind'),
         b(two(d.draft.kind) ? 'Từ tài khoản' : 'Tài khoản', 'e', 'account'), ...(two(d.draft.kind) ? [b('Sang tài khoản', 'e', 'to_account')] : [])])), [b('Quay lại', 'b')]] };
     }
     if (r.status === 'saved') return { text: r.text, keys: [[b('Sửa', 'e'), b('Hoàn tác', 'u')]] };
     if (r.status !== 'ask') return { text: r.text, keys: [] };
+    if (r.check) return { text: r.text, keys: [[b('Ghi', 'c'), b('Sửa', 'e'), d.good ? b('Giữ như cũ', 'b') : b('Bỏ qua', 'x')]] };
     const what = r.missing[0], out = d.good ? b('Giữ như cũ', 'b') : b('Bỏ qua', 'x');
     const about = [KINDS[d.draft.kind], Number.isSafeInteger(d.draft.amount) && fmt(d.draft.amount), d.draft.name].filter(Boolean).join(', ');
     const keys = what === 'confirm' ? [[b('Vẫn ghi', 'c'), out]] : [...(what === 'kind' ? kinds() : what === 'date' ? days() : what === 'amount' ? [[b('Nhập số tiền', 'e', 'amount')]] : banks(what)), [out]];
@@ -93,7 +95,7 @@ export function createBot({ db, token, chat, users = [], email, intake, read, to
   }
   function setKind(d, k) {
     const x = d.draft, was = x.kind;
-    if (d.good) d.picked = false;
+    if (d.good || d.result.check) d.picked = false;
     if (two(was) && k === 'thu') x.account = x.to_account;                                            // tiền vào tài khoản nhận
     if (was === 'thu' && two(k)) { x.to_account = x.account; x.account = null; }                      // hỏi tiền đi từ đâu
     if (two(k) && two(was) && k !== was) x.to_account = null;
@@ -105,18 +107,19 @@ export function createBot({ db, token, chat, users = [], email, intake, read, to
     const reply = text => send(text, { reply_parameters: { message_id: m.message_id, allow_sending_without_reply: true } }), user = await book();
     if (!user) return reply('Chưa tìm thấy sổ của tài khoản đã khai báo. Kiểm tra BOOK_EMAIL trên máy chủ.');
     quiet(call('sendChatAction', { chat_id: chat, action: 'typing' }));
-    let list;
+    let list, check;
     try {
       const { file_path } = await call('getFile', { file_id: file }), r = await http(`https://api.telegram.org/file/bot${token}/${file_path}`, { signal: AbortSignal.timeout(30000) });
       if (!r.ok) throw new Error('Tải ảnh lỗi ' + r.status);
-      list = (await read(Buffer.from(await r.arrayBuffer()), { accounts: await intake.accounts(user), today: today(), caption: m.caption ?? '' })).transactions;
+      const got = await read(Buffer.from(await r.arrayBuffer()), { accounts: await intake.accounts(user), today: today(), caption: m.caption ?? '' });
+      list = got.transactions; check = got.instead && `Claude ${got.instead} nên DeepSeek đọc thay.`;
     } catch (e) {
       if (!e.say) log.error('Đọc ảnh:', e.status ?? '', clean(e));
-      return reply(e.say ? e.message : e.status === 401 ? 'Khóa Claude API trên máy chủ chưa đúng nên chưa đọc được ảnh.' : 'Dịch vụ đọc ảnh đang lỗi, chưa ghi gì. Hãy gửi lại sau ít phút.');
+      return reply(e.say ? e.message : `Chưa đọc được ảnh, chưa ghi gì: Claude ${trouble(e)}. Hãy gửi lại sau, hoặc nhập tay trong app.`);
     }
-    if (!list.length) return reply('Không thấy giao dịch nào trong ảnh này.');
+    if (!list.length) return reply((check ? check + ' ' : '') + 'Không thấy giao dịch nào trong ảnh này.');
     for (const draft of list.slice(0, 20)) {
-      const d = { id: randomBytes(9).toString('base64url'), user, draft, confirm: false, picked: false };
+      const d = { id: randomBytes(9).toString('base64url'), user, draft: { ...draft, ...(check && { check }) }, confirm: false, picked: false };
       await step(d); await show(d, null, m.message_id);
     }
     if (list.length > 20) await reply(`Ảnh có ${list.length} giao dịch, mới xử lý 20 giao dịch đầu. Hãy cắt ảnh rồi gửi tiếp phần còn lại.`);
@@ -129,10 +132,11 @@ export function createBot({ db, token, chat, users = [], email, intake, read, to
     await say();
     if (op === 'e') {
       if (arg in ASK) return prompt(d, arg);
-      if (!d.good || d.result.status !== 'saved') return;
+      if (!d.result.check && (!d.good || d.result.status !== 'saved')) return;
       return show(d, arg === 'days' ? 'date' : ['kind', 'account', 'to_account'].includes(arg) ? arg : 'all');
     }
     if (op === 'b' && d.good) { d.draft = { ...d.good.draft }; d.confirm = d.good.confirm; d.picked = d.good.picked; d.result = { status: 'saved', id: d.saved, text: d.good.text }; await store(d); return show(d); }
+    if (op === 'b' && d.result.check) return show(d);
     if (op === 'u' && d.saved) {
       const done = await intake.undo(d.user, d.saved);
       d.result = { status: 'undone', text: done ? 'Đã hoàn tác. ' + d.good.text.replace(/^Đã ghi/, 'Đã bỏ khỏi sổ:') : 'Khoản này không còn trong sổ.' }; d.saved = d.good = null;
@@ -140,7 +144,8 @@ export function createBot({ db, token, chat, users = [], email, intake, read, to
     }
     if (!d.saved && d.result.status !== 'ask') return; // đã bỏ qua hoặc đã hoàn tác
     if (op === 'x' && !d.saved) { d.result = { status: 'skipped', text: 'Đã bỏ qua, không ghi.' }; await store(d); return show(d); }
-    if (op === 'c' && d.result.status === 'ask') d.confirm = true;
+    if (op === 'c' && d.result.check) d.draft.check = null;
+    else if (op === 'c' && d.result.status === 'ask') d.confirm = true;
     else if (op === 'a') d.draft.account = arg;
     else if (op === 't') { d.draft.to_account = arg; d.picked = true; }
     else if (op === 'k' && Object.hasOwn(KINDS, arg)) setKind(d, arg);

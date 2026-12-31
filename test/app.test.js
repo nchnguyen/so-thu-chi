@@ -6,7 +6,8 @@ import { PGlite } from '@electric-sql/pglite';
 import { createApp } from '../server/app.js';
 import { totpAt, totpStep } from '../server/crypto.js';
 import { createIntake } from '../server/intake.js';
-import { createReader, imageType } from '../server/reader.js';
+import { createDeepseek } from '../server/deepseek.js';
+import { createReader, imageType, trouble, withBackup } from '../server/reader.js';
 import { createBot, readDate } from '../server/telegram.js';
 import { calc } from '../public/calc.js';
 import { dueMonth, cardState, cashBalance, viaAI } from '../public/ledger.js';
@@ -302,7 +303,7 @@ async function telegram(mail, extra = {}) {
     return Response.json({ ok: true, result: api[method](p) });
   };
   const next = [], captions = [];
-  const read = async (img, ctx) => { captions.push(ctx.caption); const r = next.shift(); if (r instanceof Error) throw r; return { transactions: r.map(x => ({ status: 'success', kind: 'chi', amount: 85000, date: '2027-01-15', time: null, account: 'vcb', to_account: null, name: 'Highlands', note: null, ref: null, ...x })) }; };
+  const read = async (img, ctx) => { captions.push(ctx.caption); const r = next.shift(); if (r instanceof Error) throw r; if (!Array.isArray(r)) return r; return { transactions: r.map(x => ({ status: 'success', kind: 'chi', amount: 85000, date: '2027-01-15', time: null, account: 'vcb', to_account: null, name: 'Highlands', note: null, ref: null, ...x })) }; };
   const bot = createBot({ db, token: TOKEN, chat: '-100', users: ['7'], email: mail.toUpperCase(), intake: b.box, read, today: () => '2027-01-20', http, log: { log: x => logs.push(x), error: (...x) => logs.push(x.join(' ')) }, ...extra });
   const who = { from: { id: 7 }, chat: { id: -100 } }, last = () => [...msgs.values()].at(-1);
   const keys = (m = last()) => m.reply_markup.inline_keyboard.flat();
@@ -382,4 +383,43 @@ test('bot: vòng nhận tin đi tiếp sau lỗi, dừng khi mã sai', async () 
 test('đọc ngày người dùng gõ', () => {
   const d = t => readDate(t, '2027-01-20');
   assert.deepEqual(['hôm nay', 'Hôm qua', '15/1', '31/12', '31/12/2026', '30-02', 'abc'].map(d), ['2027-01-20', '2027-01-19', '2027-01-15', '2026-12-31', '2026-12-31', null, null]);
+});
+
+/* ---------- DeepSeek dự phòng ---------- */
+const DRAFT = { status: 'success', kind: 'chi', amount: 85000, date: '2027-01-15', time: null, account: 'vcb', to_account: null, name: 'Highlands', note: null, ref: null };
+test('dự phòng: Claude đọc trước, chỉ gọi DeepSeek khi Claude hỏng', async () => {
+  const ctx = { accounts: [{ id: 'vcb', name: 'VCB', kind: 'cash' }], today: '2027-01-20' }, quiet = { error() {} };
+  const err = (status, m = 'x') => Object.assign(new Error(m), { status }); let fail = null, spare = 0;
+  const read = withBackup(async () => { if (fail) throw fail; return { transactions: [1] }; }, async () => { spare++; return { transactions: [2] }; }, quiet);
+  assert.deepEqual(await read(JPG, ctx), { transactions: [1] }); assert.equal(spare, 0);
+  for (const [e, why] of [[err(400, 'Your credit balance is too low to access the API'), /hết tiền/], [err(402), /hết tiền/], [err(400, 'You have reached your specified API usage limits.'), /hết tiền/], [err(401), /khóa/], [err(429), /quá tải/], [err(529), /quá tải/], [err(500), /đang lỗi/], [new Error('Connection error.'), /đang lỗi/], [Object.assign(new Error('a'), { say: true }), /chưa đọc được/]]) {
+    fail = e; const r = await read(JPG, ctx); assert.deepEqual(r.transactions, [2]); assert.match(r.instead, why); assert.equal(r.instead, trouble(e));
+  }
+  const n = spare; await assert.rejects(withBackup(createReader({}), read, quiet)(Buffer.from('<svg>'), ctx), /không phải ảnh/); assert.equal(spare, n, 'file hỏng thì không gửi đi đâu');
+  await assert.rejects(withBackup(async () => { throw err(402, 'gốc'); }, async () => { throw err(500); }, quiet)(JPG, ctx), /gốc/);
+});
+test('dự phòng: đọc câu trả lời của DeepSeek', async () => {
+  const sent = [], replies = [], http = async (u, o) => { sent.push([u, JSON.parse(o.body), o.headers.authorization]); return replies.shift(); };
+  const ok = (content, finish_reason = 'stop') => Response.json({ choices: [{ finish_reason, message: { content } }], usage: { prompt_tokens: 9, completion_tokens: 3 } });
+  const read = createReader(createDeepseek('k', { http }), { model: 'deepseek-flash' }), go = () => read(JPG, { accounts: [{ id: 'vcb', name: 'VCB', kind: 'cash' }], today: '2027-01-20' });
+  replies.push(ok('   '), ok(JSON.stringify({ transactions: [DRAFT] })));
+  assert.deepEqual(await go(), { transactions: [DRAFT], usage: { input_tokens: 9, output_tokens: 3 } }, 'trả trống thì gửi lại một lần');
+  const [u, b, auth] = sent[0]; assert.equal(auth, 'Bearer k'); assert.match(u, /^https:\/\/api\.deepseek\.com\//); assert.deepEqual(b.thinking, { type: 'disabled' }); assert.match(b.messages[1].content[0].image_url.url, /^data:image\/jpeg;base64,/); assert.match(b.messages[0].content, /"to_account"/);
+  for (const bad of ['{"transactions":[null]}', '{"transactions":[{"name":{}}]}', '{"transactions":{}}']) { replies.push(ok(bad), ok(bad)); await assert.rejects(go(), e => e.say); }
+  replies.push(ok('{', 'length')); await assert.rejects(go(), e => e.say);
+  replies.push(Response.json({ error: { message: 'Insufficient Balance' } }, { status: 402 })); await assert.rejects(go(), e => e.status === 402);
+});
+test('dự phòng: bot cho xem lại, sửa được, bấm Ghi mới ghi', async () => {
+  const t = await telegram('tg7@a.vn'), by = (x = {}) => t.photo({ transactions: [{ ...DRAFT, ...x }], instead: 'đã hết tiền hoặc chạm hạn mức' });
+  const count = async () => { const d = await t.all(); return d.items.length + d.moves.length; };
+  await t.c('PUT', '/wallets/vcb2', { kind: 'cash', name: 'VCB2' });
+  await by({ kind: 'chuyen', account: 'vcb2', to_account: 'vcb', name: null }); const m = t.last();
+  assert.match(m.text, /Claude đã hết tiền[\s\S]*DeepSeek đọc thay[\s\S]*chuyển tiền 85\.000, VCB2 sang VCB, ngày 15\/01\/2027/); assert.deepEqual(t.keys(m).map(k => k.text), ['Ghi', 'Sửa', 'Bỏ qua']); assert.equal(await count(), 0);
+  await t.tap('Sửa', m); await t.tap('Quay lại', m); await t.tap('Sửa', m); await t.tap('Từ tài khoản', m); await t.tap('VCB', m); await t.tap('VCB2', m);
+  assert.match(m.text, /VCB sang VCB2/); assert.equal(await count(), 0, 'sửa xong vẫn chờ bấm Ghi');
+  await t.tap('Ghi', m); assert.match(m.text, /^Đã ghi chuyển tiền/); assert.equal(await count(), 1);
+  await t.tap('Sửa', m); await t.tap('Ngày', m); await t.tap('Hôm nay', m); assert.match(m.text, /^Đã ghi[\s\S]*20\/01/, 'đã xem lại rồi thì sửa không hỏi nữa');
+  await by(); await t.tap('Sửa'); const n = [...t.msgs.values()].at(-1); await t.tap('Số tiền', n); await t.reply('90k'); assert.match(n.text, /90\.000/); await t.tap('Ghi', n); assert.equal(await count(), 2);
+  await by({ amount: 90000, name: 'Khác' }); await t.tap('Vẫn ghi'); assert.match(t.last().text, /Kiểm tra trước khi ghi/, 'trả lời câu trùng rồi vẫn phải xem lại'); await t.tap('Bỏ qua'); assert.equal(await count(), 2);
+  await t.photo(Object.assign(new Error('credit balance is too low'), { status: 400 })); assert.match(t.last().text, /chưa ghi gì: Claude đã hết tiền/);
 });

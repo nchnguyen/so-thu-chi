@@ -42,13 +42,13 @@ export function imageType(b) {
 
 /** client: Anthropic SDK. Lỗi để hiện cho người dùng có thuộc tính say = true; lỗi của API thì ném nguyên. */
 export function createReader(client, { model = 'claude-haiku-5-5', effort = 'low', owner = '' } = {}) {
-  const say = m => Object.assign(new Error(m), { say: true });
+  const say = (m, file = false) => Object.assign(new Error(m), { say: true, file }); // file: lỗi do ảnh, gửi cho model khác cũng vậy
   // Haiku không có model dự phòng phía máy chủ khi bộ lọc an toàn từ chối nhầm
   const spare = model.includes('haiku') ? {} : { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' };
   return async function read(image, { accounts, today, caption = '' }) {
     const media_type = imageType(image);
-    if (!media_type) throw say('File này không phải ảnh JPG, PNG hoặc WebP.');
-    if (image.length > 7e6) throw say('Ảnh quá lớn. Hãy gửi ảnh dưới 7 MB.');
+    if (!media_type) throw say('File này không phải ảnh JPG, PNG hoặc WebP.', true);
+    if (image.length > 7e6) throw say('Ảnh quá lớn. Hãy gửi ảnh dưới 7 MB.', true);
     const ask = () => client.beta.messages.create({
       model, max_tokens: 16000, ...spare, system: system(accounts, today, owner),
       output_config: { effort, format: { type: 'json_schema', schema: schema(accounts.map(a => a.id)) } },
@@ -64,3 +64,21 @@ export function createReader(client, { model = 'claude-haiku-5-5', effort = 'low
     return { transactions: JSON.parse(text).transactions, usage: r.usage };
   };
 }
+
+/** Claude gặp chuyện gì, viết cho người dùng đọc */
+export function trouble(e) {
+  if (e.say) return 'chưa đọc được ảnh này';
+  if (e.status === 402 || /credit balance|usage limits?\b/i.test(e.message)) return 'đã hết tiền hoặc chạm hạn mức';
+  if (e.status === 401 || e.status === 403) return 'từ chối khóa API';
+  return e.status === 429 || e.status === 529 ? 'đang quá tải' : 'đang lỗi';
+}
+/** main đọc trước; hỏng thì spare đọc thay, kết quả có thêm instead là lý do. Cả hai cùng hỏng thì báo lỗi của main. */
+export const withBackup = (main, spare, log = console) => async (image, ctx) => {
+  try { return await main(image, ctx); }
+  catch (e) {
+    if (e.file) throw e;
+    log.error('Claude lỗi, chuyển sang DeepSeek:', e.status ?? '', e.message);
+    try { return { ...await spare(image, ctx), instead: trouble(e) }; }
+    catch (e2) { log.error('DeepSeek cũng lỗi:', e2.status ?? '', e2.message); throw e; }
+  }
+};
