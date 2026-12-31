@@ -20,6 +20,7 @@ const TYPES = {
   duthu: { title: 'Dự thu', ph: 'Khoản dự thu', real: 'thu', col: 1 }
 };
 
+const PLAN = { chi: 'duchi', thu: 'duthu' };
 const isSum = s => /\d.*[+-]/.test(s);
 
 const clean = (x, month) => ({
@@ -182,10 +183,10 @@ function makeRow(id) {
   amt.onfocus = () => { if (isSum(x.amount)) amt.value = x.amount; amt.select(); };
   amt.onblur = () => { showAmt(); update(x); };
   paid.onclick = () => {
-    const real = TYPES[x.type].real, from = x.type;
+    const real = TYPES[x.type].real, back = { type: x.type, paid: x.paid };
     if (!real) return change(id, { paid: x.paid ? null : isoToday() });
-    change(id, { type: real });
-    toast(`Đã chuyển ${x.name || 'khoản này'} sang ${TYPES[real].title}`, 'Hoàn tác', () => change(id, { type: from }));
+    change(id, { type: real, paid: isoToday() });
+    toast(`Đã chuyển ${x.name || 'khoản này'} sang ${TYPES[real].title}`, 'Hoàn tác', () => change(id, back));
   };
   fix.onclick = () => change(id, { fixed: !x.fixed });
   del.onclick = () => {
@@ -206,7 +207,7 @@ function makeRow(id) {
     hint.textContent = bad ? 'Chưa đọc được số này' : isSum(x.amount) ? (on === amt ? (n === null ? '' : '= ' + fmt(n)) : x.amount) : '';
     hint.hidden = !hint.textContent;
     paid.textContent = t.real ? '→ ' + TYPES[t.real].title : x.paid ? `${t.done} ${x.paid.slice(8)}/${x.paid.slice(5, 7)}` : t.todo;
-    paid.title = t.real ? `Chuyển sang ${TYPES[t.real].title} khi đã chắc chắn` : '';
+    paid.title = t.real ? `${TYPES[t.real].done} hôm nay: chuyển sang ${TYPES[t.real].title} và ghi ngày` : '';
     t.real ? paid.removeAttribute('aria-pressed') : paid.setAttribute('aria-pressed', !!x.paid);
     fix.setAttribute('aria-pressed', x.fixed);
   }
@@ -261,11 +262,12 @@ function drawLists() {
   const src = items.map(x => x.month).filter(m => m < view).sort().pop();
   $('empty').hidden = !confirmed || list.length > 0 || !src;
   if (src) {
-    $('emptyText').textContent = `Tháng ${label(view)} chưa có khoản nào. Chép danh sách từ tháng ${label(src)}: khoản cố định giữ nguyên số tiền, khoản còn lại để trống để điền sau.`;
+    $('emptyText').textContent = `Tháng ${label(view)} chưa có khoản nào. Chép danh sách từ tháng ${label(src)} vào Dự chi và Dự thu: khoản cố định giữ nguyên số tiền, khoản còn lại để trống để điền sau.`;
     $('copy').textContent = `Chép từ tháng ${label(src)}`;
     $('copy').onclick = () => {
       const to = view;
-      rows(src).forEach((x, i) => create(newItem(to, x.type, { name: x.name, amount: x.fixed ? x.amount : '', fixed: x.fixed, pos: i + 1 })));
+      // Tháng mới chưa trả, chưa nhận khoản nào nên mọi khoản đều vào dự kiến; bỏ qua dòng trống
+      rows(src).filter(x => x.name.trim() || x.amount.trim()).forEach((x, i) => create(newItem(to, PLAN[x.type] || x.type, { name: x.name, amount: x.fixed ? x.amount : '', fixed: x.fixed, pos: i + 1 })));
       commit();
     };
   }
