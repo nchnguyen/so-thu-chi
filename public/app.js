@@ -90,8 +90,8 @@ let noStore = '';
 /* ---------- Tính toán ---------- */
 const rows = m => items.filter(x => x.month === m);
 function totals(m) {
-  const t = { chi: 0, duchi: 0, thu: 0, duthu: 0, due: 0 };
-  for (const x of rows(m)) { const n = calc(x.amount) ?? 0; t[x.type] += n; if (x.type === 'chi' && !x.paid) t.due += n; }
+  const t = { chi: 0, duchi: 0, thu: 0, duthu: 0, due: 0, wait: 0 };
+  for (const x of rows(m)) { const n = calc(x.amount) ?? 0; t[x.type] += n; if (!x.paid && x.type === 'chi') t.due += n; if (!x.paid && x.type === 'thu') t.wait += n; }
   t.left = t.thu - t.chi; t.plan = t.left + t.duthu - t.duchi;
   return t;
 }
@@ -130,7 +130,7 @@ function drawYear() {
   const mag = 10 ** Math.floor(Math.log10(top)), max = [1, 2, 4, 6, 8, 10].map(k => k * mag).find(k => k >= top);
   $('yTitle').textContent = 'Thu chi năm ' + y;
   for (const g of grids) {
-    g.style.bottom = `calc(30px + (100% - 30px) * ${g.dataset.f * .94})`;
+    g.style.bottom = `calc(26px + (100% - 26px) * ${g.dataset.f * .94})`;
     g.firstChild.textContent = g.dataset.f === '0' ? '0' : (max * g.dataset.f / 1e6).toLocaleString('vi-VN') + 'tr';
   }
   mons.forEach((b, i) => {
@@ -148,20 +148,18 @@ function drawYear() {
   $('yearsum').textContent = thu || chi ? `Cả năm: thu ${fmt(thu)}, chi ${fmt(chi)}, còn lại ${fmt(thu - chi)}` : `Năm ${y} chưa có khoản nào.`;
 }
 
+const money = n => (n < 0 ? '−' : '') + fmt(Math.abs(n));
 function drawMonth() {
-  const t = totals(view), spent = t.chi - t.due, over = t.left < 0;
+  const t = totals(view), put = (id, n, text = money(n)) => { $(id).textContent = text; $(id).classList.toggle('neg', n < 0); };
   $('title').textContent = 'Tháng ' + label(view);
   $('today').hidden = view === thisMonth();
-  $('leftLabel').textContent = over ? 'Chi vượt thu' : 'Còn lại';
-  $('left').textContent = fmt(t.left);
-  $('kSpent').textContent = fmt(spent); $('kDue').textContent = fmt(t.due); $('kIn').textContent = fmt(t.thu);
-  $('flow').replaceChildren(...[[spent, 'spent'], [t.due, 'due'], [t.left, 'rest']].filter(([v]) => v > 0).map(([v, c]) => {
-    const i = el('i'); i.style.cssText = `flex:${v / 1e6} 1 0;background:var(--${c})`; return i;
-  }));
-  if (!$('flow').children.length) { const i = el('i'); i.style.cssText = 'flex:1;background:var(--field-line)'; $('flow').append(i); }
-  $('plan').hidden = !t.duthu && !t.duchi;
-  const parts = [t.duthu && `dự thu ${fmt(t.duthu)}`, t.duchi && `dự chi ${fmt(t.duchi)}`].filter(Boolean).join(' và ');
-  $('plan').replaceChildren(`Tính cả ${parts}, dự kiến còn lại `, el('b', '', fmt(t.plan)));
+  put('vIn', 0, money(t.thu)); put('vOut', 0, money(t.chi)); put('vLeft', t.left);
+  $('vInSub').textContent = t.wait ? `Chưa nhận ${fmt(t.wait)}` : t.thu ? 'Đã nhận đủ' : 'Chưa có khoản thu';
+  $('vOutSub').textContent = t.due ? `Chưa trả ${fmt(t.due)}` : t.chi ? 'Đã trả hết' : 'Chưa có khoản chi';
+  // Cộng dồn theo thứ tự: hiện tại, trừ dự chi, rồi cộng dự thu
+  put('vPlanOut', 0, t.duchi ? '−' + fmt(t.duchi) : '0'); put('vAfterOut', t.left - t.duchi);
+  put('vPlanIn', 0, t.duthu ? '+' + fmt(t.duthu) : '0'); put('vAfterIn', t.plan);
+  put('vNoIn', t.left - t.duchi);
 }
 
 /* ---------- Danh sách: giữ nguyên ô đang gõ, chỉ vá phần thay đổi ---------- */
@@ -176,8 +174,8 @@ function makeRow(id) {
     return i;
   };
   const name = field('name', 'name', 'Tên khoản'), amt = field('amt num', 'amount', 'Số tiền'), note = field('note', 'note', 'Ghi chú');
-  const hint = el('div', 'hint num'), share = el('div', 'share'), paid = el('button', 'paid num'), fix = el('button', 'fix', 'Cố định'), del = el('button', 'del', '×');
-  amt.placeholder = '0'; note.placeholder = 'Ghi chú'; share.setAttribute('aria-hidden', 'true');
+  const hint = el('div', 'hint num'), paid = el('button', 'paid num'), fix = el('button', 'fix', 'Cố định'), del = el('button', 'del', '×');
+  amt.placeholder = '0'; note.placeholder = 'Ghi chú';
   fix.title = 'Giữ nguyên số tiền khi chép sang tháng sau';
   del.title = 'Xóa'; del.setAttribute('aria-label', 'Xóa khoản này');
   const showAmt = () => { const n = calc(x.amount); amt.value = n === null || !x.amount.trim() ? x.amount : fmt(n); };
@@ -195,7 +193,7 @@ function makeRow(id) {
     queue(id, 'delete', {}); commit();
     toast(`Đã xóa ${old.name || 'khoản chưa đặt tên'}`, 'Hoàn tác', () => { create(old); commit(); });
   };
-  function update(next, max) {
+  function update(next) {
     x = next;
     const t = TYPES[x.type], n = calc(x.amount), on = document.activeElement;
     name.placeholder = t.ph;
@@ -207,13 +205,12 @@ function makeRow(id) {
     hint.className = 'hint num' + (bad ? ' err' : '');
     hint.textContent = bad ? 'Chưa đọc được số này' : isSum(x.amount) ? (on === amt ? (n === null ? '' : '= ' + fmt(n)) : x.amount) : '';
     hint.hidden = !hint.textContent;
-    if (max !== undefined) { share.hidden = !(n > 0) || t.col === 1; share.style.width = max > 0 ? Math.max(0, n) / max * 100 + '%' : 0; }
     paid.textContent = t.real ? '→ ' + TYPES[t.real].title : x.paid ? `${t.done} ${x.paid.slice(8)}/${x.paid.slice(5, 7)}` : t.todo;
     paid.title = t.real ? `Chuyển sang ${TYPES[t.real].title} khi đã chắc chắn` : '';
     t.real ? paid.removeAttribute('aria-pressed') : paid.setAttribute('aria-pressed', !!x.paid);
     fix.setAttribute('aria-pressed', x.fixed);
   }
-  l1.append(name, amt); l2.append(paid, note, fix, del); r.append(l1, hint, share, l2);
+  l1.append(name, amt); l2.append(paid, note, fix, del); r.append(l1, hint, l2);
   return { r, name, update };
 }
 // Hai tab: Chi (Chi, Dự chi) và Thu (Thu, Dự thu). Nhớ tab đang xem trên thiết bị này.
@@ -250,14 +247,14 @@ const newItem = (month, type, extra = {}) => ({ id: newId(), ...clean({ type, po
 function drawLists() {
   const list = rows(view), t = totals(view), seen = new Set(), ready = !!col;
   for (const type in TYPES) {
-    const s = secs[type], mine = list.filter(x => x.type === type), max = Math.max(0, ...mine.map(x => calc(x.amount) ?? 0));
+    const s = secs[type], mine = list.filter(x => x.type === type);
     s.count.textContent = mine.length ? mine.length + ' khoản' : ''; s.tot.textContent = fmt(t[type]); s.add.disabled = !ready;
     mine.forEach((x, i) => {
       seen.add(x.id);
       if (!cards.has(x.id)) cards.set(x.id, makeRow(x.id));
       const c = cards.get(x.id);
       if (s.body.children[i] !== c.r) s.body.insertBefore(c.r, s.body.children[i] || null);
-      c.update(x, max);
+      c.update(x);
     });
   }
   for (const [id, c] of cards) if (!seen.has(id)) { c.r.remove(); cards.delete(id); }

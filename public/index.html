@@ -6,46 +6,59 @@
 <title>Sổ thu chi</title>
 <link rel="icon" href="/icon.svg">
 <link rel="manifest" href="/manifest.json">
-<link rel="stylesheet" href="/fonts/inter/index.css">
-<link rel="stylesheet" href="/fonts/grotesk/index.css">
+<link rel="stylesheet" href="/fonts/400.css">
+<link rel="stylesheet" href="/fonts/500.css">
+<link rel="stylesheet" href="/fonts/600.css">
 <link rel="stylesheet" href="/app.css">
 </head>
 <body class="locked">
-<div id="auth"><aside><b>Sổ thu chi</b><p>Tháng này còn lại bao nhiêu?</p></aside><div id="authBody"></div></div>
-<div class="top">
-  <div class="left">
-    <div class="head">
-      <button class="arrow" id="prev" aria-label="Tháng trước">‹</button>
-      <h1 class="num" id="title">Sổ thu chi</h1>
-      <button class="arrow" id="next" aria-label="Tháng sau">›</button>
-      <button id="today">Tháng này</button>
-    </div>
-    <div class="label" id="leftLabel">Còn lại</div>
-    <div class="big num" id="left">…</div>
-    <div class="flow" id="flow" aria-hidden="true"></div>
-    <dl class="key num">
-      <div><dt><i class="sw" style="background:var(--spent)"></i>Đã chi</dt><dd id="kSpent"></dd></div>
-      <div><dt><i class="sw" style="background:var(--due)"></i>Còn phải chi</dt><dd id="kDue"></dd></div>
-      <div><dt>Tổng thu</dt><dd id="kIn"></dd></div>
-    </dl>
-    <p class="plan num" id="plan" hidden></p>
+<div id="auth"><aside><b>Sổ thu chi</b></aside><div id="authBody"></div></div>
+<header class="top">
+  <b class="brand">Sổ thu chi</b>
+  <div class="month">
+    <button class="arrow" id="prev" aria-label="Tháng trước">‹</button>
+    <h1 id="title">Tháng</h1>
+    <button class="arrow" id="next" aria-label="Tháng sau">›</button>
+    <button class="link" id="today">Về tháng này</button>
   </div>
-  <div class="right">
-    <div class="head">
-      <h2 id="yTitle"></h2>
-      <button class="arrow" id="yPrev" aria-label="Năm trước">‹</button>
-      <button class="arrow" id="yNext" aria-label="Năm sau">›</button>
-    </div>
-    <div class="legend">
-      <span><i class="sw" style="background:var(--thu)"></i>Thu</span>
-      <span><i class="sw" style="background:var(--chi)"></i>Chi</span>
-      <span><i class="sw" style="background:var(--chi);opacity:.38"></i>Màu nhạt: dự kiến</span>
-    </div>
-    <div class="plot num" id="plot"><div id="tip" hidden></div></div>
-    <p class="yearsum num" id="yearsum"></p>
+  <div class="user">
+    <button class="link" id="openAccount">Tài khoản</button>
+    <button class="link" id="logout">Đăng xuất</button>
   </div>
-</div>
+</header>
 <main>
+  <dl class="now">
+    <div><dt>Tổng thực thu</dt><dd id="vIn" class="in"></dd><dd class="sub" id="vInSub"></dd></div>
+    <div><dt>Tổng thực chi</dt><dd id="vOut" class="out"></dd><dd class="sub" id="vOutSub"></dd></div>
+    <div class="rest"><dt>Còn lại đến hiện tại</dt><dd id="vLeft"></dd><dd class="sub">Thực thu trừ thực chi</dd></div>
+  </dl>
+  <div class="mid">
+    <div>
+      <h2>Dự kiến</h2>
+      <table class="plan">
+        <thead><tr><th scope="col">Khoản</th><th scope="col">Số tiền</th><th scope="col">Còn lại sau đó</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Dự chi</th><td id="vPlanOut"></td><td id="vAfterOut"></td></tr>
+          <tr><th scope="row">Dự thu</th><td id="vPlanIn"></td><td id="vAfterIn"></td></tr>
+        </tbody>
+        <tfoot><tr><th scope="row" colspan="2">Còn lại nếu không có dự thu</th><td id="vNoIn"></td></tr></tfoot>
+      </table>
+    </div>
+    <div>
+      <div class="yhead">
+        <h2 id="yTitle"></h2>
+        <button class="arrow" id="yPrev" aria-label="Năm trước">‹</button>
+        <button class="arrow" id="yNext" aria-label="Năm sau">›</button>
+        <div class="legend">
+          <span><i class="sw" style="background:var(--thu)"></i>Thu</span>
+          <span><i class="sw" style="background:var(--chi)"></i>Chi</span>
+          <span><i class="sw est"></i>Dự kiến</span>
+        </div>
+      </div>
+      <div class="plot" id="plot"><div id="tip" hidden></div></div>
+      <p class="yearsum" id="yearsum"></p>
+    </div>
+  </div>
   <div id="empty" hidden><p id="emptyText"></p><button class="solid" id="copy"></button></div>
   <div id="lists"></div>
   <footer>
@@ -53,8 +66,6 @@
     <button class="plain" id="retry" hidden>Thử lưu lại</button>
     <button class="plain" id="export">Tải bản sao lưu</button>
     <button class="plain" id="import">Nhập từ bản sao lưu</button>
-    <button class="plain" id="openAccount">Tài khoản và bảo mật</button>
-    <button class="plain" id="logout">Đăng xuất</button>
     <input type="file" id="file" accept=".json,application/json" aria-label="Chọn bản sao lưu" hidden>
   </footer>
 </main>

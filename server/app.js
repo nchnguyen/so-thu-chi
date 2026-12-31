@@ -284,8 +284,7 @@ export function createApp(db, cfg) {
 
   /* ---------- Trang tĩnh ---------- */
   const pkg = name => path('../node_modules/' + name);
-  app.use('/fonts/inter', express.static(pkg('@fontsource-variable/inter'), { maxAge: '30d' }));
-  app.use('/fonts/grotesk', express.static(pkg('@fontsource-variable/space-grotesk'), { maxAge: '30d' }));
+  app.use('/fonts', express.static(pkg('@fontsource/ibm-plex-sans'), { maxAge: '30d' }));
   app.use('/webauthn', express.static(pkg('@simplewebauthn/browser'), { maxAge: '1d' }));
   app.use(express.static(path('../public'), { cacheControl: false, setHeaders: r => r.set('Cache-Control', 'no-cache') }));
 
