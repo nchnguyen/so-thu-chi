@@ -85,3 +85,4 @@ CREATE TABLE IF NOT EXISTS moves (
 -- wallet: ví nhận hoặc chi tiền; card: khoản chi này là trả nợ cho thẻ nào
 ALTER TABLE items ADD COLUMN IF NOT EXISTS wallet text;
 ALTER TABLE items ADD COLUMN IF NOT EXISTS card text;
+ALTER TABLE moves ADD COLUMN IF NOT EXISTS note text NOT NULL DEFAULT '';

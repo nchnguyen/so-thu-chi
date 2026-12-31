@@ -261,8 +261,8 @@ export function createApp(db, cfg) {
       fields: { kind: v => ['cash', 'credit'].includes(v), name: str(60), amount: str(200), close_day: opt(day), due_day: opt(day), hidden: bool, pos: Number.isFinite }
     },
     moves: {
-      must: ['kind', 'date', 'wallet'], base: { to_wallet: null, name: '', amount: '', value: 0, due: null },
-      fields: { kind: v => ['mua', 'lech', 'chuyen'].includes(v), date: DATE, wallet: ID, to_wallet: opt(ID), name: str(200), amount: str(200), due: opt(MONTH) }
+      must: ['kind', 'date', 'wallet'], base: { to_wallet: null, name: '', note: '', amount: '', value: 0, due: null },
+      fields: { kind: v => ['mua', 'lech', 'chuyen'].includes(v), date: DATE, wallet: ID, to_wallet: opt(ID), name: str(200), note: str(1000), amount: str(200), due: opt(MONTH) }
     }
   };
   const itemId = req => { if (!ID(req.params.id)) throw bad('Mã khoản chưa hợp lệ.'); return req.params.id; };

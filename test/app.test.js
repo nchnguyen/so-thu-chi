@@ -150,12 +150,12 @@ test('ví và giao dịch: chỉ của mình, dữ liệu sai bị từ chối',
   const { c: a } = await signUp('v1@a.vn'), { c: b } = await signUp('v2@a.vn');
   assert.equal((await client()('GET', '/all')).status, 401);
   assert.equal((await a('PUT', '/wallets/h', { kind: 'credit', name: 'HSBC', close_day: 20, due_day: 5 })).status, 200);
-  assert.equal((await a('PUT', '/moves/x', { kind: 'mua', date: '2027-01-02', wallet: 'h', amount: '500k' })).status, 200);
+  assert.equal((await a('PUT', '/moves/x', { kind: 'mua', date: '2027-01-02', wallet: 'h', amount: '500k', note: 'ăn tối' })).status, 200);
   assert.deepEqual((await b('GET', '/all')).body, { items: [], wallets: [], moves: [] });
   assert.equal((await b('PATCH', '/moves/x', { amount: '1' })).status, 404);
   await b('DELETE', '/wallets/h');
   const all = (await a('GET', '/all')).body;
-  assert.equal(all.wallets[0].close_day, 20); assert.equal(all.moves[0].amount, '500k');
+  assert.equal(all.wallets[0].close_day, 20); assert.equal(all.moves[0].amount, '500k'); assert.equal(all.moves[0].note, 'ăn tối');
   for (const [u, d] of [['/wallets/k', { kind: 'x' }], ['/wallets/k', { kind: 'credit', close_day: 32 }], ['/moves/k', { kind: 'mua', wallet: 'h' }], ['/moves/k', { kind: 'mua', wallet: 'h', date: '2027-01-02', due: 'x' }], ['/users/k', {}]])
     assert.ok((await a('PUT', u, d)).status >= 400, u);
 });

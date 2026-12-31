@@ -124,6 +124,17 @@ section>.acts .plain{margin-left:0;padding:0 8px}
 #sheet .acts{justify-content:flex-start;gap:8px;margin-top:4px}
 #sheet .acts .plain{margin:0}
 .form select{height:44px;font:inherit;font-size:16px;padding:0 8px;border:1px solid var(--muted);border-radius:4px;background:var(--bg);color:var(--ink);width:100%}
+.kinds{display:grid;grid-template-columns:repeat(4,1fr);border:0;margin:0;padding:0}
+.kinds legend{padding:0;margin-bottom:5px;font-weight:500}
+.form .kinds label{display:block;position:relative;cursor:pointer}
+.form .kinds input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
+.kinds span{display:grid;place-items:center;height:42px;border:1px solid var(--muted);margin-left:-1px;font-weight:500}
+.kinds label:first-of-type span{border-radius:4px 0 0 4px;margin-left:0}
+.kinds label:last-of-type span{border-radius:0 4px 4px 0}
+.kinds input:checked+span{background:var(--navy);color:var(--on-navy);border-color:var(--navy)}
+.kinds input:focus-visible+span{outline:2px solid var(--thu);outline-offset:2px;position:relative;z-index:1}
+.form .check{display:flex;align-items:center;gap:10px;cursor:pointer;min-height:32px}
+.form .check input{width:20px;height:20px;margin:0;accent-color:var(--navy)}
 .hist{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
 .hist li{display:grid;grid-template-columns:minmax(0,1fr) auto 40px;align-items:center;border-bottom:1px solid var(--line)}
 .hist .what{padding:6px 0;font-weight:400;display:block}
@@ -194,7 +205,9 @@ body.locked .top,body.locked main{display:none}
   .wrow>b{grid-column:2;grid-row:1}
   .wrow>.acts{grid-column:1/-1;padding-left:8px}
   .wrow .paid{margin-left:0}
-  .tabs{gap:18px}.tabbar .solid{padding:0 12px;font-size:14px;min-height:38px}
+  .tabs{gap:22px}
+  #quick{position:fixed;z-index:5;right:16px;bottom:16px;min-height:48px;box-shadow:0 2px 10px #0b142059}
+  #toast{bottom:76px}
   section header{padding-right:9px}
   .paid{margin-left:8px}
 }

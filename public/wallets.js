@@ -44,7 +44,7 @@ export function walletUI(app) {
   const read = (i, min = 1) => { const n = i.value.trim() ? calc(i.value) : null; if (n === null || n < min) no('Nhập số tiền, ví dụ 50k hoặc 1.200.000.', i); return n; };
   const date = i => { if (!/^\d{4}-\d\d-\d\d$/.test(i.value)) no('Chọn ngày.', i); return i.value; };
   // Tháng phải trả: tự tính theo ngày sao kê, hoặc chọn tay
-  function dueSelect(value) {
+  function dueSelect() {
     const s = el('select');
     s.fill = (d, card, v = s.value) => {
       if (!card || !/^\d{4}-\d\d/.test(d)) return;
@@ -53,38 +53,63 @@ export function walletUI(app) {
       s.replaceChildren(new Option(`Tự tính: tháng ${label(auto)}`, ''), ...list.sort().map(m => new Option('Tháng ' + label(m), m)));
       s.value = v;
     };
-    s.start = value ?? '';
     return s;
   }
 
-  /* ---------- Ghi chi tiêu: chọn ví thì vào Chi, chọn thẻ thì cộng vào nợ ---------- */
-  function spend({ move, wallet } = {}) {
+  /* ---------- Thêm giao dịch. Chi bằng thẻ trả sau thì cộng vào nợ, còn lại là một khoản trong tháng ---------- */
+  const KINDS = { chi: 'Chi', thu: 'Thu', duchi: 'Dự chi', duthu: 'Dự thu' };
+  function kindPicker(value, onchange) {
+    const box = el('fieldset', 'kinds');
+    box.append(el('legend', '', 'Loại'), ...Object.entries(KINDS).map(([k, t]) => {
+      const l = el('label'), i = input(k, 'radio'); i.name = 'kind'; i.id = 's-kind-' + k; i.checked = k === value; i.onchange = () => onchange(k);
+      l.append(i, el('span', '', t)); return l;
+    }));
+    return box;
+  }
+  function add(kind = 'chi') {
     let last = null; try { last = localStorage.getItem('stc-wallet'); } catch {}
-    const cards = live('credit'), cash = live('cash');
-    if (move && !cards.some(c => c.id === move.wallet) && find(move.wallet)) cards.push(find(move.wallet));
-    const amt = amountIn(move?.amount), name = input(move?.name), when = input(move?.date ?? today(), 'date');
-    const from = select(move ? pairs(cards) : [{ group: 'Tiền có sẵn', list: pairs(cash) }, { group: 'Trả sau', list: pairs(cards) }, ['', 'Không gắn ví']],
-      move?.wallet ?? wallet ?? last ?? cash[0]?.id);
-    const due = dueSelect(move?.due), dueRow = field('Trả vào tháng', due, 'due'), note = el('p');
-    const sync = first => {
-      const w = find(from.value), card = w?.kind === 'credit' ? w : null;
-      due.fill(when.value, card, first ? due.start : due.value); dueRow.hidden = !card;
-      note.textContent = card ? `Cộng vào nợ ${card.name}, chưa tính là Thực chi.` : `Ghi vào Thực chi tháng ${label(app.view())}${w ? `, trừ vào ${w.name}` : ''}.`;
+    const cash = live('cash'), cards = live('credit'), known = id => [...cash, ...cards].some(w => w.id === id);
+    const amt = amountIn(), name = input(), note = input(), when = input(today(), 'date'), from = select([]), again = input('', 'checkbox'), due = dueSelect(), hint = el('p');
+    const fromRow = field('Tài khoản', from, 'from'), dateRow = field('Ngày', when, 'date'), dueRow = field('Trả vào tháng', due, 'due'), againRow = el('label', 'check');
+    again.id = 's-again'; againRow.append(again, el('span', '', 'Lặp lại hằng tháng'));
+    const card = () => { const w = find(from.value); return w?.kind === 'credit' ? w : null; };
+    const accounts = want => {
+      const s = select([{ group: 'Tiền có sẵn', list: pairs(cash) }, { group: 'Trả sau', list: kind === 'chi' ? pairs(cards) : [] }, ['', 'Chưa chọn tài khoản']]);
+      from.replaceChildren(...s.childNodes); from.value = want ?? '';
+      if (from.selectedIndex < 0) from.value = cash[0]?.id ?? '';
     };
-    from.onchange = when.onchange = () => sync(); sync(true);
-    const save = again => {
-      const n = read(amt, move?.kind === 'lech' ? -Infinity : 1), d = date(when), w = find(from.value);
-      if (!n) no('Nhập số tiền khác 0.', amt);
-      const data = { date: d, wallet: from.value, name: name.value.trim(), amount: amt.value.trim(), due: due.value || null };
-      if (move) change(move.id, data, 'moves');
-      else if (w?.kind === 'credit') { create({ id: newId(), kind: 'mua', to_wallet: null, ...data }, 'moves'); commit(); }
-      else { create({ ...app.newItem(app.view(), 'chi', { name: data.name, amount: data.amount, paid: d, wallet: from.value || null }), id: 'q-' + newId() }); commit(); }
-      if (!move) try { localStorage.setItem('stc-wallet', from.value); } catch {}
-      toast(move ? 'Đã sửa giao dịch.' : `Đã ghi ${fmt(n)}${w ? (w.kind === 'credit' ? ' vào nợ ' : ' từ ') + w.name : ''}.`);
-      if (again) { amt.value = name.value = ''; amt.focus(); note.textContent = `Đã ghi ${fmt(n)}. Nhập khoản tiếp theo.`; }
+    const sync = () => {
+      const c = card(), w = find(from.value), plan = kind === 'duchi' || kind === 'duthu', month = `tháng ${label(app.view())}`;
+      due.fill(when.value, c); dueRow.hidden = !c; againRow.hidden = !!c; dateRow.hidden = plan;
+      hint.textContent = c ? `Cộng vào nợ ${c.name}, chưa tính là Thực chi.`
+        : plan ? `Ghi vào ${KINDS[kind]} ${month}, chưa đổi số dư tài khoản.${kind === 'duchi' && cards.length ? ' Nếu quẹt thẻ thì chọn loại Chi.' : ''}`
+        : `Ghi vào ${kind === 'chi' ? 'Thực chi' : 'Thực thu'} ${month}${w ? `, ${kind === 'chi' ? 'trừ vào' : 'cộng vào'} ${w.name}` : ''}.`;
     };
-    open(move ? 'Sửa giao dịch' : 'Ghi chi tiêu', [field('Số tiền', amt, 'amt'), field('Chi cho việc gì', name, 'name'), field(move ? 'Thẻ' : 'Trả bằng', from, 'from'), field('Ngày', when, 'date'), dueRow, note],
-      save, move ? [] : [run => button('Lưu và ghi tiếp', 'outline', () => run(true))]);
+    from.onchange = when.onchange = sync;
+    accounts(kind === 'chi' && known(last) ? last : cash[0]?.id); sync();
+    const picker = kindPicker(kind, k => { kind = k; accounts(from.value); sync(); });
+    open('Thêm giao dịch', [picker, field('Số tiền', amt, 'amt'), field('Nội dung', name, 'name'), fromRow, dateRow, dueRow, field('Ghi chú', note, 'note'), againRow, hint], more => {
+      const n = read(amt), c = card(), w = find(from.value), base = { name: name.value.trim(), amount: amt.value.trim(), note: note.value.trim() };
+      const plan = kind === 'duchi' || kind === 'duthu', d = plan ? null : date(when);
+      if (c) create({ id: newId(), kind: 'mua', to_wallet: null, date: d, wallet: c.id, due: due.value || null, ...base }, 'moves');
+      else create({ ...app.newItem(app.view(), kind, { ...base, paid: d, wallet: from.value || null, fixed: again.checked }), id: 'q-' + newId() });
+      commit();
+      if (kind === 'chi') try { localStorage.setItem('stc-wallet', from.value); } catch {}
+      const done = `Đã thêm ${KINDS[kind]} ${fmt(n)}${c ? ` vào nợ ${c.name}` : w ? `, ${w.name}` : ''}.`;
+      toast(done);
+      if (more) { amt.value = name.value = note.value = ''; again.checked = false; amt.focus(); hint.textContent = done + ' Nhập giao dịch tiếp theo.'; }
+    }, [run => button('Lưu và thêm tiếp', 'outline', () => run(true))]);
+  }
+  function editBuy(move) {
+    const cards = live('credit'), own = find(move.wallet); if (own && !cards.includes(own)) cards.push(own);
+    const amt = amountIn(move.amount), name = input(move.name), note = input(move.note), when = input(move.date, 'date'), from = select(pairs(cards), move.wallet), due = dueSelect();
+    const sync = v => due.fill(when.value, find(from.value), v);
+    from.onchange = when.onchange = () => sync(); sync(move.due ?? '');
+    open('Sửa giao dịch', [field('Số tiền', amt, 'amt'), field('Nội dung', name, 'name'), field('Thẻ', from, 'from'), field('Ngày', when, 'date'), field('Trả vào tháng', due, 'due'), field('Ghi chú', note, 'note')], () => {
+      if (!read(amt, move.kind === 'lech' ? -Infinity : 1)) no('Nhập số tiền khác 0.', amt);
+      change(move.id, { date: date(when), wallet: from.value, name: name.value.trim(), note: note.value.trim(), amount: amt.value.trim(), due: due.value || null }, 'moves');
+      toast('Đã sửa giao dịch.');
+    });
   }
 
   /* ---------- Trả thẻ: một khoản Chi duy nhất ---------- */
@@ -162,12 +187,12 @@ export function walletUI(app) {
     const list = [];
     for (const m of app.moves()) if (m.wallet === w.id || m.to_wallet === w.id) {
       const n = calc(m.amount) ?? 0, swap = m.kind === 'chuyen';
-      list.push({ d: m.date, n: swap && m.wallet === w.id ? -n : n, m, t: m.name || (swap ? (m.wallet === w.id ? 'Sang ' + (find(m.to_wallet)?.name ?? 'ví khác') : 'Từ ' + (find(m.wallet)?.name ?? 'ví khác')) : 'Chưa ghi nội dung') });
+      list.push({ d: m.date, n: swap && m.wallet === w.id ? -n : n, m, t: m.name || (swap ? (m.wallet === w.id ? 'Sang ' + (find(m.to_wallet)?.name ?? 'ví khác') : 'Từ ' + (find(m.wallet)?.name ?? 'ví khác')) : 'Chưa ghi nội dung'), s: m.note });
     }
     for (const x of app.items()) {
       const n = calc(x.amount) ?? 0, d = x.paid ?? x.month + '-01';
-      if (x.card === w.id && x.type === 'chi') list.push({ d, n: -n, t: x.name || 'Trả thẻ', s: 'Tháng ' + label(x.month) });
-      else if (x.wallet === w.id && (x.type === 'chi' || x.type === 'thu')) list.push({ d, n: x.type === 'thu' ? n : -n, t: x.name || 'Chưa đặt tên', s: 'Tháng ' + label(x.month) });
+      if (x.card === w.id && x.type === 'chi') list.push({ d, n: -n, t: x.name || 'Trả thẻ', s: 'Tháng ' + label(x.month) + (x.note ? ' · ' + x.note : '') });
+      else if (x.wallet === w.id && (x.type === 'chi' || x.type === 'thu')) list.push({ d, n: x.type === 'thu' ? n : -n, t: x.name || 'Chưa đặt tên', s: 'Tháng ' + label(x.month) + (x.note ? ' · ' + x.note : '') });
     }
     list.sort((a, b) => a.d < b.d ? 1 : a.d > b.d ? -1 : 0);
     const ul = el('ul', 'hist');
@@ -176,7 +201,7 @@ export function walletUI(app) {
       main.append(el('span', '', r.t), el('small', '', day(r.d) + '/' + r.d.slice(0, 4) + (r.s ? ' · ' + r.s : '')));
       li.append(main, el('b', '', money(r.n)));
       if (r.m) {
-        main.type = 'button'; main.title = 'Sửa'; main.onclick = () => r.m.kind === 'chuyen' ? transfer(r.m) : spend({ move: r.m });
+        main.type = 'button'; main.title = 'Sửa'; main.onclick = () => r.m.kind === 'chuyen' ? transfer(r.m) : editBuy(r.m);
         const x = button('×', 'del', () => { const { id, ...old } = r.m; remove(id, 'moves'); commit(); history(w); toast('Đã xóa giao dịch', 'Hoàn tác', () => { create({ id, ...old }, 'moves'); commit(); if (box.open) history(w); }); });
         x.setAttribute('aria-label', 'Xóa ' + r.t); li.append(x);
       } else li.append(el('span'));
@@ -225,5 +250,5 @@ export function walletUI(app) {
     a.title = 'Xem giao dịch'; a.append(el('span', '', w.name), el('small', '', n + ' giao dịch'));
     t.append(button('Trả thẻ', 'paid', () => pay(w))); r.append(a, t, el('b', '', fmt(sum))); return r;
   }
-  return { draw, due, dueRow, spend, live, find };
+  return { draw, due, dueRow, add, live, find };
 }

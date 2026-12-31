@@ -24,7 +24,7 @@ const TYPES = {
 
 const PLAN = { chi: 'duchi', thu: 'duthu' };
 const okId = v => typeof v === 'string' && /^[\w-]{1,40}$/.test(v) ? v : null;
-const isQuick = id => id.startsWith('q-'); // ghi bằng nút Ghi chi tiêu
+const isQuick = id => id.startsWith('q-'); // thêm bằng nút Thêm giao dịch mà không chọn lặp lại
 const isSum = s => /\d.*[+-]/.test(s);
 
 const clean = (x, month) => ({
@@ -35,7 +35,7 @@ const clean = (x, month) => ({
 });
 const okDay = v => Number.isInteger(v) && v >= 1 && v <= 31 ? v : null;
 const cleanWallet = x => ({ kind: x.kind === 'credit' ? 'credit' : 'cash', name: String(x.name ?? ''), amount: String(x.amount ?? ''), close_day: okDay(x.close_day), due_day: okDay(x.due_day), hidden: x.hidden === true, pos: Number.isFinite(x.pos) ? x.pos : 0 });
-const cleanMove = x => ({ kind: ['mua', 'lech', 'chuyen'].includes(x.kind) ? x.kind : 'mua', date: String(x.date), wallet: x.wallet, to_wallet: okId(x.to_wallet), name: String(x.name ?? ''), amount: String(x.amount ?? ''), due: okMonth(x.due) ? x.due : null });
+const cleanMove = x => ({ kind: ['mua', 'lech', 'chuyen'].includes(x.kind) ? x.kind : 'mua', date: String(x.date), wallet: x.wallet, to_wallet: okId(x.to_wallet), name: String(x.name ?? ''), note: String(x.note ?? ''), amount: String(x.amount ?? ''), due: okMonth(x.due) ? x.due : null });
 const okMove = x => okId(x.wallet) && /^\d{4}-\d\d-\d\d$/.test(x.date);
 
 /* ---------- Dữ liệu: khoản (items), ví (wallets), giao dịch (moves); t là tên bảng ---------- */
@@ -198,7 +198,7 @@ function makeRow(id) {
     if (w?.kind !== 'credit') return change(id, { wallet: wal.value || null });
     // Chi bằng thẻ trả sau: thành một giao dịch của thẻ, cộng vào dòng Dự chi của thẻ đó
     if (!(calc(x.amount) > 0)) { wal.value = x.wallet ?? ''; return toast('Nhập số tiền trước rồi mới chọn thẻ.'); }
-    const old = x, m = { id: newId(), kind: 'mua', date: x.paid ?? isoToday(), wallet: w.id, to_wallet: null, name: x.name, amount: x.amount, due: x.month };
+    const old = x, m = { id: newId(), kind: 'mua', date: x.paid ?? isoToday(), wallet: w.id, to_wallet: null, name: x.name, note: x.note, amount: x.amount, due: x.month };
     create(m, 'moves'); remove(id); commit();
     toast(`Đã chuyển ${old.name || 'khoản này'} vào nợ ${w.name}`, 'Hoàn tác', () => { remove(m.id, 'moves'); create(old); commit(); });
   };
@@ -273,8 +273,8 @@ for (const [type, t] of Object.entries(TYPES)) {
 }
 const bar = el('div', 'tabs'); bar.setAttribute('role', 'tablist'); bar.setAttribute('aria-label', 'Danh sách khoản');
 bar.append(...tabs.map(t => t.b));
-const head = el('div', 'tabbar'), quick = el('button', 'solid', 'Ghi chi tiêu');
-quick.id = 'quick'; quick.disabled = true; quick.onclick = () => ui.spend(); head.append(bar, quick);
+const head = el('div', 'tabbar'), quick = el('button', 'solid', 'Thêm giao dịch');
+quick.id = 'quick'; quick.disabled = true; quick.onclick = () => ui.add(tabs[1].panel.hidden ? 'chi' : 'thu'); head.append(bar, quick);
 $('lists').append(head, ...tabs.map(t => t.panel));
 let lastTab = 0; try { lastTab = [0, 1, 2].find(i => String(i) === localStorage.getItem('stc-tab')) ?? 0; } catch {}
 showTab(lastTab);
@@ -307,8 +307,8 @@ function drawLists() {
     $('copy').textContent = `Chép từ tháng ${label(src)}`;
     $('copy').onclick = () => {
       const to = view;
-      // Tháng mới chưa trả, chưa nhận khoản nào nên mọi khoản đều vào dự kiến; bỏ qua dòng trống, khoản trả thẻ và chi tiêu lặt vặt
-      rows(src).filter(x => !x.card && !isQuick(x.id) && (x.name.trim() || x.amount.trim())).forEach((x, i) => create(newItem(to, PLAN[x.type] || x.type, { name: x.name, amount: x.fixed ? x.amount : '', fixed: x.fixed, wallet: x.wallet, pos: i + 1 })));
+      // Tháng mới chưa trả, chưa nhận khoản nào nên mọi khoản đều vào dự kiến; bỏ qua dòng trống, khoản trả thẻ và khoản chỉ có một lần
+      rows(src).filter(x => !x.card && (x.fixed || !isQuick(x.id)) && (x.name.trim() || x.amount.trim())).forEach((x, i) => create(newItem(to, PLAN[x.type] || x.type, { name: x.name, amount: x.fixed ? x.amount : '', fixed: x.fixed, wallet: x.wallet, pos: i + 1 })));
       commit();
     };
   }
