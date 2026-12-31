@@ -5,8 +5,11 @@ import { randomBytes } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import { createApp } from '../server/app.js';
 import { totpAt, totpStep } from '../server/crypto.js';
+import { createIntake } from '../server/intake.js';
+import { createReader, imageType } from '../server/reader.js';
+import { createBot, readDate } from '../server/telegram.js';
 import { calc } from '../public/calc.js';
-import { dueMonth, cardState, cashBalance } from '../public/ledger.js';
+import { dueMonth, cardState, cashBalance, viaAI } from '../public/ledger.js';
 
 const origin = 'http://localhost:3000', signupCode = 'ma-moi-thu-nghiem', PW = 'mat khau rat dai 1';
 let db, server, base;
@@ -59,7 +62,8 @@ test('chưa qua lớp 2 thì không đọc được dữ liệu', async () => {
   assert.equal((await c('POST', '/login', { email: 'a@a.vn', password: PW })).body.stage, 'mfa');
   for (const [m, u] of [['GET', '/items'], ['POST', '/totp/start'], ['POST', '/totp/confirm'], ['GET', '/passkeys'], ['POST', '/recovery']])
     assert.equal((await c(m, u, m === 'POST' ? { password: PW, code: '000000' } : undefined)).status, 401, u);
-  assert.equal((await c('POST', '/mfa', { code: totpAt(secret, totpStep()) })).status, 403, 'mã đã dùng lúc cài đặt không dùng lại được');
+  const used = Number((await db.query("SELECT totp_last FROM users WHERE email = 'a@a.vn'")).rows[0].totp_last); // đúng mã đã dùng, kể cả khi vừa sang 30 giây mới
+  assert.equal((await c('POST', '/mfa', { code: totpAt(secret, used) })).status, 403, 'mã đã dùng lúc cài đặt không dùng lại được');
   const before = c.jar();
   assert.equal((await c('POST', '/mfa', { code: recovery[0].toUpperCase() })).status, 200);
   assert.notEqual(c.jar(), before, 'mã phiên phải đổi khi lên quyền');
@@ -166,4 +170,216 @@ test('nâng cấp bảng cũ giữ nguyên dữ liệu và chạy lại được
   await old.exec(sql); await old.exec(sql);
   assert.deepEqual((await old.query('SELECT name, value::int AS value, wallet, card FROM items')).rows, [{ name: 'HSBC', value: 6628676, wallet: null, card: null }]);
   await old.close();
+});
+
+/* ---------- Cổng ghi sổ từ ảnh ---------- */
+async function book(email) {
+  const { c } = await signUp(email), user = (await c('GET', '/me')).body.id;
+  for (const [id, kind, name] of [['vcb', 'cash', 'VCB'], ['truoc', 'cash', 'Momo trả trước'], ['sau', 'credit', 'Momo trả sau'], ['hsbc', 'credit', 'HSBC']])
+    assert.equal((await c('PUT', '/wallets/' + id, { kind, name })).status, 200);
+  const box = createIntake(db, { today: () => '2027-01-20' });
+  const shot = (x, opt, source = 'telegram') => box.record(user, { status: 'success', kind: 'chi', amount: 85000, date: '2027-01-15', time: null, account: 'vcb', to_account: null, name: 'Highlands', note: '', ref: null, ...x }, source, opt);
+  const all = async () => (await c('GET', '/all')).body;
+  const money = async () => { const d = await all(), w = id => d.wallets.find(x => x.id === id);
+    return { vcb: cashBalance(w('vcb'), d.moves, d.items), truoc: cashBalance(w('truoc'), d.moves, d.items), sau: cardState(w('sau'), d.moves, d.items, '2027-01').debt, hsbc: cardState(w('hsbc'), d.moves, d.items, '2027-01').debt }; };
+  return { c, user, box, shot, all, money };
+}
+test('ảnh: thu, chi, quẹt thẻ, hoàn tiền, chuyển tiền, trả thẻ vào đúng chỗ', async () => {
+  const { shot, all, money } = await book('ai1@a.vn');
+  const ok = async x => { const r = await shot(x); assert.equal(r.status, 'saved', r.text); return r; };
+  const first = await ok({ ref: 'FT 2701.5001' });
+  assert.equal(first.text, 'Đã ghi Chi 85.000, Highlands, VCB, ngày 15/01/2027.');
+  await ok({ kind: 'thu', amount: 5000000, name: 'Lương' });
+  await ok({ account: 'sau', amount: 300000 });
+  await ok({ account: 'sau', amount: 100000, kind: 'thu', name: 'Hoàn tiền' });
+  await ok({ kind: 'chuyen', to_account: 'truoc', amount: 500000 });
+  await ok({ kind: 'chuyen', to_account: 'sau', amount: 50000 }); // chuyển vào thẻ trả sau là trả nợ
+  assert.deepEqual(await money(), { vcb: 5000000 - 85000 - 500000 - 50000, truoc: 500000, sau: 150000, hsbc: 0 });
+  const d = await all(), x = d.items.find(i => i.id === first.id), pay = d.items.find(i => i.card);
+  assert.deepEqual([x.month, x.type, x.amount, x.paid, x.wallet, x.fixed, x.pos], ['2027-01', 'chi', '85.000', '2027-01-15', 'vcb', false, 1]);
+  assert.deepEqual([pay.name, pay.card, pay.type], ['Trả Momo trả sau', 'sau', 'chi']);
+  assert.ok(x.id.startsWith('q-') && x.id.length <= 40); assert.equal(viaAI(x.id), 'Telegram');
+  assert.ok(d.moves.every(m => viaAI(m.id) === 'Telegram')); assert.equal(viaAI('q-mabc123'), ''); assert.equal(viaAI('w-vcb'), '');
+});
+test('ảnh: gửi trùng không ghi hai lần, kể cả cùng lúc và từ hai nơi', async () => {
+  const { c, user, box, shot, all } = await book('ai2@a.vn');
+  const r = await Promise.all([shot({ ref: 'MOMO-123456' }), shot({ ref: 'momo 123456' }, {}, 'claude')]);
+  assert.deepEqual(r.map(x => x.status), ['saved', 'duplicate']);
+  assert.equal((await shot({ ref: 'MOMO123456' }, { confirm: true })).status, 'duplicate', 'bấm vẫn ghi cũng không ghi trùng mã');
+  assert.equal((await shot({ ref: 'MOMO123456', amount: 90000 })).status, 'ask');
+  assert.equal((await shot({ ref: 'MOMO999999' })).status, 'saved', 'hai mã khác nhau trên cùng tài khoản là hai giao dịch');
+  assert.equal((await shot({})).status, 'ask', 'không có mã, cùng ngày cùng tiền thì hỏi');
+  assert.equal((await shot({}, { confirm: true })).status, 'saved');
+  assert.equal((await all()).items.length, 3);
+  // Hoàn tác rồi gửi lại thì ghi được; người khác không hoàn tác được
+  const { user: other } = await book('ai3@a.vn');
+  assert.equal(await box.undo(other, r[0].id), false); assert.equal(await box.undo(user, r[0].id), true); assert.equal(await box.undo(user, r[0].id), false);
+  assert.equal((await all()).items.length, 2);
+  assert.equal((await shot({ ref: 'MOMO123456' }, { confirm: true })).status, 'saved');
+  await c('PUT', '/items/tay', { ...item, id: undefined });
+  assert.equal(await box.undo(user, 'tay'), false); assert.ok((await all()).items.some(x => x.id === 'tay'), 'không xóa được khoản nhập tay');
+});
+test('ảnh: hai đầu của một lần nạp Momo và khoản đã nhập tay thì hỏi lại', async () => {
+  const { c, shot } = await book('ai4@a.vn');
+  assert.equal((await shot({ kind: 'chuyen', to_account: 'truoc', amount: 500000, ref: 'VCB000001', time: '09:00' })).status, 'saved');
+  assert.equal((await shot({ kind: 'chuyen', to_account: 'truoc', amount: 500000, ref: 'MM0000002', time: '09:01' })).status, 'ask');
+  assert.equal((await shot({ kind: 'thu', account: 'truoc', amount: 500000, ref: 'MM0000002', time: '09:01' })).status, 'ask');
+  assert.equal((await shot({ kind: 'chuyen', to_account: 'truoc', amount: 500000, ref: 'VCB000003', time: '15:00' })).status, 'saved', 'cách nhau nhiều giờ');
+  await c('PUT', '/items/tay', { ...item, name: 'Ăn trưa', amount: '70k', paid: '2027-01-15' });
+  const r = await shot({ amount: 70000, ref: 'VCB000004' });
+  assert.equal(r.status, 'ask'); assert.match(r.text, /Ăn trưa/);
+});
+test('ảnh: thiếu hoặc lạ thì hỏi, không thành công thì bỏ qua, không ghi gì', async () => {
+  const { c, shot, all, user, box } = await book('ai5@a.vn');
+  await c('PATCH', '/wallets/hsbc', { hidden: true });
+  for (const [x, miss] of [[{ amount: null }, 'amount'], [{ amount: -5 }, 'amount'], [{ amount: 1.5 }, 'amount'], [{ amount: '85000' }, 'amount'], [{ date: '2027-02-30' }, 'date'], [{ date: null }, 'date'], [{ kind: 'x' }, 'kind'],
+    [{ account: null }, 'account'], [{ account: 'w-la' }, 'account'], [{ account: 'hsbc' }, 'account'], [{ kind: 'chuyen' }, 'to_account'], [{ kind: 'chuyen', to_account: 'vcb' }, 'to_account'],
+    [{ kind: 'chuyen', account: 'sau', to_account: 'vcb' }, 'account'], [{ kind: 'tra_the', to_account: 'truoc' }, 'to_account'], [{ date: '2027-01-21' }, 'confirm'], [{ date: '2026-01-15' }, 'confirm'], [{ status: undefined }, 'confirm']]) {
+    const r = await shot(x); assert.equal(r.status, 'ask', JSON.stringify(x)); assert.deepEqual(r.missing, [miss], JSON.stringify(x));
+  }
+  for (const status of ['failed', 'pending']) assert.equal((await shot({ status }, { confirm: true })).status, 'skipped');
+  assert.throws(() => box.record(user, {}, 'web'));
+  const d = await all(); assert.deepEqual([d.items, d.moves], [[], []]);
+  assert.equal((await shot({ name: "x'); DROP TABLE items;--\n" + 'a'.repeat(500) })).status, 'saved');
+  assert.equal((await all()).items[0].name.length, 200);
+});
+test('ảnh: một lần chuyển chụp ở cả hai ngân hàng chỉ ghi một lần', async () => {
+  const { shot, all } = await book('ai6@a.vn'), x = { kind: 'chuyen', to_account: 'truoc', amount: 50000 };
+  assert.equal((await shot({ ...x, ref: '17800000001' })).status, 'saved');
+  assert.equal((await shot({ ...x, ref: 'MBVCB.17800000001.303311' })).status, 'duplicate');
+  assert.notEqual((await shot({ ...x, amount: 60000, ref: 'MBVCB.17800000001.303311' })).status, 'duplicate', 'khác số tiền thì không phải trùng');
+  assert.equal((await shot({ ref: 'MBVCB.17800000002.1', time: '08:00' })).status, 'saved');
+  assert.equal((await shot({ ref: '17800000002', time: '08:00' }, {}, 'claude')).status, 'duplicate', 'gửi ngược thứ tự cũng nhận ra');
+  assert.equal((await all()).moves.length, 2);
+});
+test('đọc ảnh: gửi đúng yêu cầu, thử lại một lần, không nhận file lạ', async () => {
+  const jpg = Buffer.from([0xff, 0xd8, 1]), sent = [], replies = [];
+  const client = { beta: { messages: { create: async p => { sent.push(p); return replies.shift(); } } } };
+  const reply = (stop_reason, list) => ({ stop_reason, usage: {}, content: [{ type: 'thinking', thinking: '' }, ...(list ? [{ type: 'text', text: JSON.stringify({ transactions: list }) }] : [])] });
+  const ctx = { accounts: [{ id: 'vcb', name: 'VCB', kind: 'cash' }], today: '2027-01-20', caption: 'ăn trưa' };
+  const read = createReader(client, { model: 'claude-opus-5-6', owner: 'NGUYEN VAN A' });
+  replies.push(reply('schema_enforcement_failed'), reply('end_turn', [{ amount: 5 }]));
+  assert.deepEqual((await read(jpg, ctx)).transactions, [{ amount: 5 }]); assert.equal(sent.length, 2);
+  const [p] = sent, [img, msg] = p.messages[0].content;
+  assert.equal(img.source.media_type, 'image/jpeg'); assert.match(msg.text, /ăn trưa/); assert.match(p.system, /vcb: VCB, tiền có sẵn[\s\S]*NGUYEN VAN A[\s\S]*2027-01-20/);
+  assert.equal(p.fallbacks, 'default');
+  for (const stop of ['refusal', 'max_tokens']) { replies.push(reply(stop, [])); await assert.rejects(read(jpg, ctx), e => e.say === true); }
+  await assert.rejects(read(Buffer.from('<svg>'), ctx), e => e.say === true); assert.equal(sent.length, 4);
+  replies.push(reply('end_turn', [])); await createReader(client)(jpg, ctx);
+  assert.equal(sent[4].fallbacks, undefined); assert.equal(imageType(Buffer.from('\x89PNG', 'latin1')), 'image/png');
+});
+test('ảnh: chuyển sang ngân hàng có cả tài khoản và thẻ thì luôn hỏi lại', async () => {
+  const { c, user, shot, all, money } = await book('ai7@a.vn');
+  await c('PUT', '/wallets/mb', { kind: 'credit', name: 'MB' }); await c('PUT', '/wallets/mbtk', { kind: 'cash', name: 'MB tài khoản' });
+  await db.query("UPDATE wallets SET pair = CASE id WHEN 'mb' THEN 'mbtk' ELSE 'mb' END WHERE user_id = $1 AND id IN ('mb', 'mbtk')", [user]);
+  await c('PATCH', '/wallets/mb', { name: 'MB' }); // sửa ví trong app không làm mất cặp
+  for (const [kind, to_account] of [['chuyen', 'mb'], ['chuyen', 'mbtk'], ['tra_the', 'mb']]) {
+    const r = await shot({ kind, to_account, amount: 50000 }, { confirm: true });
+    assert.deepEqual([r.status, r.missing, r.choices.toSorted()], ['ask', ['to_account'], ['mb', 'mbtk']]);
+  }
+  assert.match((await shot({ kind: 'chuyen', to_account: 'mb', amount: 50000 })).text, /MB \(trả nợ thẻ\) hay MB tài khoản/);
+  assert.equal((await shot({ kind: 'chuyen', to_account: 'mbtk', amount: 50000, ref: 'AAA0000001' }, { picked: true })).status, 'saved');
+  assert.equal((await shot({ kind: 'tra_the', to_account: 'mbtk', amount: 30000, ref: 'AAA0000009' }, { picked: true })).status, 'saved', 'AI đọc là trả thẻ nhưng người dùng chọn ví');
+  assert.equal((await shot({ kind: 'chuyen', to_account: 'mb', amount: 70000, ref: 'AAA0000002' }, { picked: true })).status, 'saved');
+  assert.equal((await shot({ kind: 'chuyen', account: 'mbtk', to_account: 'mb', amount: 20000 })).status, 'saved', 'từ MB tài khoản trả thẻ MB thì đã rõ');
+  assert.equal((await shot({ kind: 'chi', account: 'mbtk', amount: 10000 })).status, 'saved');
+  const d = await all(); assert.equal(d.moves.length, 2); assert.equal(d.items.filter(x => x.card === 'mb').length, 2);
+  assert.equal((await money()).vcb, -150000);
+});
+
+/* ---------- Bot Telegram, với máy chủ Telegram giả ---------- */
+const TOKEN = '123:bi-mat', JPG = Buffer.from([0xff, 0xd8, 1]);
+async function telegram(mail, extra = {}) {
+  const b = await book(mail), msgs = new Map(), logs = [], calls = []; let mid = 100, uid = 1;
+  const api = {
+    sendMessage: p => { const m = { ...p, message_id: ++mid }; msgs.set(mid, m); return m; },
+    editMessageText: p => Object.assign(msgs.get(p.message_id), p), deleteMessage: p => msgs.delete(p.message_id),
+    getFile: () => ({ file_path: 'photos/1.jpg' }), answerCallbackQuery: () => true, sendChatAction: () => true
+  };
+  const http = async (url, o) => {
+    if (url.includes('/file/bot')) return new Response(JPG);
+    const method = url.split('/').pop(), p = JSON.parse(o.body); calls.push([method, p]);
+    return Response.json({ ok: true, result: api[method](p) });
+  };
+  const next = [], captions = [];
+  const read = async (img, ctx) => { captions.push(ctx.caption); const r = next.shift(); if (r instanceof Error) throw r; return { transactions: r.map(x => ({ status: 'success', kind: 'chi', amount: 85000, date: '2027-01-15', time: null, account: 'vcb', to_account: null, name: 'Highlands', note: null, ref: null, ...x })) }; };
+  const bot = createBot({ db, token: TOKEN, chat: '-100', users: ['7'], email: mail.toUpperCase(), intake: b.box, read, today: () => '2027-01-20', http, log: { log: x => logs.push(x), error: (...x) => logs.push(x.join(' ')) }, ...extra });
+  const who = { from: { id: 7 }, chat: { id: -100 } }, last = () => [...msgs.values()].at(-1);
+  const keys = (m = last()) => m.reply_markup.inline_keyboard.flat();
+  return { ...b, bot, msgs, logs, calls, captions, last, keys, next,
+    photo: (list, more = {}) => { next.push(list); return bot.handle({ update_id: uid++, message: { message_id: ++mid, ...who, photo: [{ file_id: 'nho' }, { file_id: 'to' }], ...more } }); },
+    tap: (text, m = last(), more = {}) => { const k = keys(m).find(x => x.text === text); assert.ok(k, `có nút ${text}: ${keys(m).map(x => x.text)}`); assert.ok(Buffer.byteLength(k.callback_data) <= 64); return bot.handle({ callback_query: { id: 'c', from: { id: 7 }, message: { message_id: m.message_id, chat: { id: -100 } }, data: k.callback_data, ...more } }); },
+    reply: text => bot.handle({ message: { message_id: ++mid, ...who, text, reply_to_message: { message_id: last().message_id } } }) };
+}
+test('bot: ghi, sửa từng phần, hoàn tác', async () => {
+  const t = await telegram('tg1@a.vn');
+  await t.photo([{ ref: 'FT0000001' }], { caption: 'cà phê' });
+  const m = t.last(); assert.equal(m.text, 'Đã ghi Chi 85.000, Highlands, VCB, ngày 15/01/2027.'); assert.deepEqual(t.captions, ['cà phê']);
+  await t.tap('Sửa', m); await t.tap('Số tiền', m); assert.ok(t.last().reply_markup.force_reply);
+  await t.reply('chưa biết'); assert.ok(t.last().reply_markup.force_reply, 'không hiểu thì hỏi lại');
+  await t.reply('90k'); assert.match(m.text, /90\.000/); assert.equal(t.last(), m, 'tin hỏi phụ được dọn');
+  await t.tap('Sửa', m); await t.tap('Tài khoản', m); await t.tap('Momo trả sau', m); assert.match(m.text, /cộng vào nợ Momo trả sau/);
+  assert.deepEqual(await t.money(), { vcb: 0, truoc: 0, sau: 90000, hsbc: 0 });
+  await t.tap('Sửa', m); await t.tap('Ngày', m); await t.tap('Hôm qua', m); assert.match(m.text, /19\/01\/2027/);
+  await t.tap('Sửa', m); await t.tap('Tên khoản', m); await t.reply('Cà phê sáng'); assert.match(m.text, /Cà phê sáng/);
+  let d = await t.all(); assert.equal(d.items.length + d.moves.length, 1, 'sửa không tạo thêm khoản');
+  await t.photo([{ ref: 'FT0000001', amount: 90000 }]); assert.match(t.last().text, /đã ghi rồi/, 'sửa xong vẫn nhận ra ảnh trùng');
+  await t.tap('Hoàn tác', m); assert.match(m.text, /^Đã hoàn tác/); assert.equal(t.keys(m).length, 0);
+  d = await t.all(); assert.equal(d.items.length + d.moves.length, 0);
+});
+test('bot: hỏi khi thiếu, bấm hai lần chỉ ghi một lần, bỏ qua', async () => {
+  const t = await telegram('tg2@a.vn');
+  await t.photo([{ account: null }]); const m = t.last(); assert.match(m.text, /Trả bằng tài khoản nào/);
+  assert.equal((await t.all()).items.length, 0);
+  const go = t.keys(m).find(k => k.text === 'VCB').callback_data, hit = () => t.bot.handle({ callback_query: { id: 'c', from: { id: 7 }, message: { message_id: m.message_id, chat: { id: -100 } }, data: go } });
+  await Promise.all([hit(), hit()]); assert.equal((await t.all()).items.length, 1);
+  await t.photo([{ amount: null, name: null }]); const n = t.last(); await t.tap('Nhập số tiền', n); await t.reply('1,2tr'); assert.match(n.text, /1\.200\.000/);
+  await t.photo([{}]); assert.match(t.last().text, /đã có khoản Highlands/); await t.tap('Bỏ qua'); assert.match(t.last().text, /Đã bỏ qua/); assert.equal((await t.all()).items.length, 2);
+  await t.photo([{}]); await t.tap('Vẫn ghi'); assert.equal((await t.all()).items.length, 3);
+  await t.photo([{ status: 'failed' }]); assert.match(t.last().text, /không thành công/); await t.photo([]); assert.match(t.last().text, /Không thấy giao dịch/);
+  await t.photo([{ amount: 1000, name: 'A' }, { amount: 2000, name: 'B' }]); assert.equal((await t.all()).items.length, 5);
+});
+test('bot: đổi thu thành nạp Momo; chuyển sang MB luôn hỏi; bỏ dở thì giữ khoản cũ', async () => {
+  const t = await telegram('tg3@a.vn');
+  await t.c('PUT', '/wallets/mb', { kind: 'credit', name: 'MB' }); await t.c('PUT', '/wallets/mbtk', { kind: 'cash', name: 'MB tài khoản' });
+  await db.query("UPDATE wallets SET pair = CASE id WHEN 'mb' THEN 'mbtk' ELSE 'mb' END WHERE user_id = $1 AND id IN ('mb', 'mbtk')", [t.user]);
+  await t.photo([{ kind: 'thu', account: 'truoc', amount: 1000000, name: null }]); const m = t.last();
+  await t.tap('Sửa', m); await t.tap('Loại', m); await t.tap('Chuyển tiền', m); assert.match(m.text, /Tiền đi từ tài khoản nào/);
+  assert.equal((await t.money()).truoc, 1000000, 'chưa trả lời thì khoản cũ còn nguyên');
+  await t.tap('Giữ như cũ', m); assert.match(m.text, /^Đã ghi Thu 1\.000\.000/);
+  await t.tap('Sửa', m); await t.tap('Loại', m); await t.tap('Chuyển tiền', m); await t.tap('VCB', m);
+  let s = await t.money(); assert.deepEqual([s.vcb, s.truoc], [-1000000, 1000000]); assert.equal((await t.all()).items.length, 0);
+  await t.photo([{ kind: 'chuyen', to_account: 'mb', amount: 50000 }]); const n = t.last();
+  assert.deepEqual(t.keys(n).map(k => k.text).sort(), ['Bỏ qua', 'MB', 'MB tài khoản']);
+  await t.tap('MB tài khoản', n); assert.match(n.text, /VCB sang MB tài khoản/);
+  await t.tap('Sửa', n); await t.tap('Sang tài khoản', n); await t.tap('MB', n); assert.match(n.text, /trả MB từ VCB/);
+  s = await t.all(); assert.equal(s.moves.length, 1); assert.equal(s.items.length, 1);
+});
+test('bot: khoản đã sửa hoặc xóa trong app thì không ghi đè', async () => {
+  const t = await telegram('tg4@a.vn');
+  await t.photo([{}]); const m = t.last(), id = (await t.all()).items[0].id; await t.c('PATCH', '/items/' + id, { note: 'của tôi' });
+  await t.tap('Sửa', m); await t.tap('Tài khoản', m); await t.tap('Momo trả trước', m); assert.match(m.text, /đã được sửa trong app/);
+  const x = (await t.all()).items; assert.deepEqual([x.length, x[0].note, x[0].wallet], [1, 'của tôi', 'vcb']);
+  await t.photo([{ amount: 5000 }]); const n = t.last(); await t.c('DELETE', '/items/' + (await t.all()).items.find(i => i.amount === '5.000').id);
+  await t.tap('Sửa', n); await t.tap('Loại', n); await t.tap('Thu', n); assert.match(n.text, /không còn trong sổ/); assert.equal((await t.all()).items.length, 1);
+});
+test('bot: người lạ, nhóm lạ bị bỏ qua; lỗi báo rõ và không lộ mã bot', async () => {
+  const t = await telegram('tg5@a.vn'), before = t.calls.length;
+  await t.photo([{}], { from: { id: 8 } }); await t.photo([{}], { chat: { id: -200 } }); t.next.length = 0;
+  assert.equal(t.calls.length, before); assert.equal(t.captions.length, 0);
+  await t.photo([{}]); await t.tap('Hoàn tác', t.last(), { from: { id: 8 } }); assert.equal((await t.all()).items.length, 1);
+  await t.photo(Object.assign(new Error('x ' + TOKEN), { status: 500 })); assert.match(t.last().text, /chưa ghi gì/);
+  assert.ok(t.logs.length && !t.logs.join().includes(TOKEN));
+  await t.photo(Object.assign(new Error('Ảnh quá lớn.'), { say: true })); assert.equal(t.last().text, 'Ảnh quá lớn.');
+  const s = await telegram('tg6@a.vn', { chat: '' }); await s.photo([{}]); assert.equal(s.msgs.size, 0);
+  await s.bot.handle({ message: { from: { id: 7 }, chat: { id: -100 }, text: '/id@bot' } }); assert.match(s.last().text, /-100[\s\S]*7/);
+});
+test('bot: vòng nhận tin đi tiếp sau lỗi, dừng khi mã sai', async () => {
+  const seen = [], replies = [{ ok: true, result: [{ update_id: 5 }, { update_id: 6 }] }, null, { ok: false, error_code: 429, parameters: { retry_after: 1 }, description: 'x' }, { ok: true, result: [] }, { ok: false, error_code: 401, description: 'Unauthorized' }];
+  const bot = createBot({ db, token: TOKEN, log: { log() {}, error() {} }, wait: async () => {}, http: async (u, o) => { seen.push(JSON.parse(o.body).offset); const r = replies.shift(); if (!r) throw new Error('mất mạng'); return Response.json(r); } });
+  await bot.start(); assert.deepEqual(seen, [0, 7, 7, 7, 7]);
+});
+test('đọc ngày người dùng gõ', () => {
+  const d = t => readDate(t, '2027-01-20');
+  assert.deepEqual(['hôm nay', 'Hôm qua', '15/1', '31/12', '31/12/2026', '30-02', 'abc'].map(d), ['2027-01-20', '2027-01-19', '2027-01-15', '2026-12-31', '2026-12-31', null, null]);
 });

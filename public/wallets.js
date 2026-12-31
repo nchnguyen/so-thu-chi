@@ -1,5 +1,5 @@
 import { calc } from './calc.js';
-import { dueMonth, cardState, cashBalance, shift } from './ledger.js';
+import { dueMonth, cardState, cashBalance, shift, viaAI } from './ledger.js';
 
 // Màn hình ví và thẻ. app: dữ liệu và các hàm ghi do app.js cung cấp
 export function walletUI(app) {
@@ -187,13 +187,14 @@ export function walletUI(app) {
     const list = [];
     for (const m of app.moves()) if (m.wallet === w.id || m.to_wallet === w.id) {
       const n = calc(m.amount) ?? 0, swap = m.kind === 'chuyen';
-      list.push({ d: m.date, n: swap && m.wallet === w.id ? -n : n, m, t: m.name || (swap ? (m.wallet === w.id ? 'Sang ' + (find(m.to_wallet)?.name ?? 'ví khác') : 'Từ ' + (find(m.wallet)?.name ?? 'ví khác')) : 'Chưa ghi nội dung'), s: m.note });
+      list.push({ id: m.id, d: m.date, n: swap && m.wallet === w.id ? -n : n, m, t: m.name || (swap ? (m.wallet === w.id ? 'Sang ' + (find(m.to_wallet)?.name ?? 'ví khác') : 'Từ ' + (find(m.wallet)?.name ?? 'ví khác')) : 'Chưa ghi nội dung'), s: m.note });
     }
     for (const x of app.items()) {
       const n = calc(x.amount) ?? 0, d = x.paid ?? x.month + '-01';
-      if (x.card === w.id && x.type === 'chi') list.push({ d, n: -n, t: x.name || 'Trả thẻ', s: 'Tháng ' + label(x.month) + (x.note ? ' · ' + x.note : '') });
-      else if (x.wallet === w.id && (x.type === 'chi' || x.type === 'thu')) list.push({ d, n: x.type === 'thu' ? n : -n, t: x.name || 'Chưa đặt tên', s: 'Tháng ' + label(x.month) + (x.note ? ' · ' + x.note : '') });
+      if (x.card === w.id && x.type === 'chi') list.push({ id: x.id, d, n: -n, t: x.name || 'Trả thẻ', s: 'Tháng ' + label(x.month) + (x.note ? ' · ' + x.note : '') });
+      else if (x.wallet === w.id && (x.type === 'chi' || x.type === 'thu')) list.push({ id: x.id, d, n: x.type === 'thu' ? n : -n, t: x.name || 'Chưa đặt tên', s: 'Tháng ' + label(x.month) + (x.note ? ' · ' + x.note : '') });
     }
+    for (const r of list) if (viaAI(r.id)) r.s = [r.s, 'Ghi từ ảnh qua ' + viaAI(r.id)].filter(Boolean).join(' · ');
     list.sort((a, b) => a.d < b.d ? 1 : a.d > b.d ? -1 : 0);
     const ul = el('ul', 'hist');
     for (const r of list) {

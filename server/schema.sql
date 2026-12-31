@@ -86,3 +86,23 @@ CREATE TABLE IF NOT EXISTS moves (
 ALTER TABLE items ADD COLUMN IF NOT EXISTS wallet text;
 ALTER TABLE items ADD COLUMN IF NOT EXISTS card text;
 ALTER TABLE moves ADD COLUMN IF NOT EXISTS note text NOT NULL DEFAULT '';
+-- pair: tài khoản dễ nhầm ở cùng ngân hàng, vd MB trả sau và MB tài khoản; tiền chuyển vào một trong hai thì luôn hỏi lại
+ALTER TABLE wallets ADD COLUMN IF NOT EXISTS pair text;
+-- Khoản do AI ghi từ ảnh. id trùng với id của khoản trong items hoặc moves; ref là mã giao dịch, để không ghi trùng
+CREATE TABLE IF NOT EXISTS intake (
+  user_id       uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+  id            text NOT NULL,
+  source        text NOT NULL CHECK (source IN ('telegram', 'claude')),
+  ref           text,
+  time          text CHECK (time ~ '^[0-9]{2}:[0-9]{2}$'),
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, id)
+);
+CREATE INDEX IF NOT EXISTS intake_ref ON intake (user_id, ref);
+-- Trạng thái từng tin của bot Telegram: bản nháp đang chờ trả lời, hoặc khoản đã ghi còn sửa được. Không lưu ảnh
+CREATE TABLE IF NOT EXISTS telegram_drafts (
+  id            text PRIMARY KEY,
+  user_id       uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+  data          jsonb NOT NULL,
+  updated_at    timestamptz NOT NULL DEFAULT now()
+);

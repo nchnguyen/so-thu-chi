@@ -70,3 +70,21 @@ docker compose start thuchi-app
 - Ví (`cash`) có số dư; thẻ trả sau (`credit`) có số nợ. Bảng `wallets` giữ danh sách, bảng `moves` giữ các lần quẹt thẻ, chuyển tiền và khớp nợ.
 - Quẹt thẻ chỉ tăng nợ. Nợ phải trả trong tháng hiện thành một dòng Dự chi cho mỗi thẻ.
 - Trả thẻ là một khoản Chi có cột `card`; tiền trả trừ vào khoản đến hạn sớm nhất trước. Cách tính nằm trong `public/ledger.js`.
+
+## Ghi sổ từ ảnh qua Telegram
+
+Gửi ảnh chụp màn hình giao dịch vào nhóm, bot đọc bằng Claude rồi ghi vào sổ, kèm nút Sửa và Hoàn tác. Lời nhắn kèm ảnh, ví dụ "nạp từ VCB", được dùng khi đọc.
+
+- `server/reader.js` đọc ảnh thành bản nháp; `server/intake.js` quyết định ghi, hỏi lại hay bỏ qua, và chống ghi trùng; `server/telegram.js` là phần trò chuyện.
+- Bot tự lấy tin từ Telegram, không cần webhook hay mở cổng. Chỉ chạy một bản app cho mỗi mã bot.
+- Chỉ nhận ảnh từ `TELEGRAM_CHAT` và `TELEGRAM_USERS`. App không lưu ảnh; ảnh có đi qua Telegram và Anthropic.
+
+Cài đặt:
+
+1. Tạo bot bằng @BotFather, thêm vào nhóm riêng và cho làm admin.
+2. Trên máy chủ chạy `sh scripts/nhap-khoa.sh`, rồi `docker compose up -d --build`.
+3. Gõ `/id` trong nhóm, điền `TELEGRAM_CHAT`, `TELEGRAM_USERS`, `BOOK_EMAIL`, `OWNER_NAME` vào `.env`, rồi `docker compose up -d`.
+
+Ngân hàng có cả tài khoản lẫn thẻ trả sau: đặt cột `pair` của hai dòng trong bảng `wallets` trỏ vào nhau thì mỗi lần chuyển tiền sang đó bot đều hỏi lại.
+
+So các model trên ảnh thật: `node scripts/thu-anh.mjs <thư mục ảnh>`.

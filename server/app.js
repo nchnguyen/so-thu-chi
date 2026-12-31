@@ -318,5 +318,6 @@ export function createApp(db, cfg) {
 }
 
 export const sweep = async db => {
+  await db.query("DELETE FROM telegram_drafts WHERE updated_at < now() - interval '60 days'");
   for (const [t, c] of [['sessions', 'expires_at'], ['challenges', 'expires_at'], ['attempts', 'reset_at']]) await db.query(`DELETE FROM ${t} WHERE ${c} < now()`);
 };

@@ -1,5 +1,7 @@
 import { calc } from './calc.js';
 const val = x => calc(x.amount) ?? 0;
+// Khoản do AI ghi từ ảnh: server/intake.js đánh dấu ngay trong mã khoản
+export const viaAI = id => ({ tg: 'Telegram', cl: 'Claude' })[/^(?:q-)?(tg|cl)-/.exec(id)?.[1]] ?? '';
 export function shift(m, by) {
   const n = +m.slice(0, 4) * 12 + +m.slice(5, 7) - 1 + by;
   return `${Math.floor(n / 12)}-${String(n % 12 + 1).padStart(2, '0')}`;

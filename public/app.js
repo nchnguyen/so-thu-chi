@@ -1,7 +1,7 @@
 import { calc } from './calc.js';
 import * as auth from './auth.js';
 import { openData } from './api.js';
-import { shift } from './ledger.js';
+import { shift, viaAI } from './ledger.js';
 import { walletUI } from './wallets.js';
 
 const $ = id => document.getElementById(id);
@@ -236,7 +236,7 @@ function makeRow(id) {
     const bad = n === null && on !== amt;
     amt.setAttribute('aria-invalid', bad);
     hint.className = 'hint num' + (bad ? ' err' : '');
-    hint.textContent = bad ? 'Chưa đọc được số này' : isSum(x.amount) ? (on === amt ? (n === null ? '' : '= ' + fmt(n)) : x.amount) : '';
+    hint.textContent = bad ? 'Chưa đọc được số này' : isSum(x.amount) ? (on === amt ? (n === null ? '' : '= ' + fmt(n)) : x.amount) : viaAI(id) && 'Ghi từ ảnh qua ' + viaAI(id);
     hint.hidden = !hint.textContent;
     paid.textContent = t.real ? '→ ' + TYPES[t.real].title : x.paid ? `${t.done} ${x.paid.slice(8)}/${x.paid.slice(5, 7)}` : t.todo;
     paid.title = t.real ? `${TYPES[t.real].done} hôm nay: chuyển sang ${TYPES[t.real].title} và ghi ngày` : '';
