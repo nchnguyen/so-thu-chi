@@ -28,7 +28,7 @@ const server = createApp(db, { origin, appKey, signupCode, trustProxy: Number(pr
 
 // Bot Telegram: chỉ chạy khi có TELEGRAM_TOKEN
 const env = process.env;
-const bot = env.TELEGRAM_TOKEN && createBot({
+const bot = !env.TELEGRAM_TOKEN ? null : createBot({ // compose truyền chuỗi rỗng khi chưa khai báo
   db, token: env.TELEGRAM_TOKEN, chat: env.TELEGRAM_CHAT, users: (env.TELEGRAM_USERS ?? '').split(/[\s,]+/).filter(Boolean), email: env.BOOK_EMAIL,
   intake: createIntake(db), read: env.ANTHROPIC_API_KEY && createReader(new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, timeout: 60000 }), { model: env.READ_MODEL || undefined, owner: env.OWNER_NAME })
 });
