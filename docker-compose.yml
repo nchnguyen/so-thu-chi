@@ -1,0 +1,28 @@
+name: so-thu-chi
+services:
+  thuchi-db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: thuchi
+      POSTGRES_DB: thuchi
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Chạy npm run init trước}
+    volumes: [data:/var/lib/postgresql]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U thuchi]
+      interval: 5s
+      retries: 10
+  thuchi-app:
+    build: .
+    restart: unless-stopped
+    depends_on: { thuchi-db: { condition: service_healthy } }
+    environment:
+      DATABASE_URL: postgres://thuchi:${DB_PASSWORD}@thuchi-db:5432/thuchi
+      ORIGIN: ${ORIGIN}
+      PORT: 3000
+      TRUST_PROXY: ${TRUST_PROXY:-0}
+      APP_KEY: ${APP_KEY}
+      SIGNUP_CODE: ${SIGNUP_CODE}
+    ports: ["127.0.0.1:${PORT:-3000}:3000"]
+volumes:
+  data:

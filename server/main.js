@@ -1,0 +1,24 @@
+import { readFile } from 'node:fs/promises';
+import pg from 'pg';
+import { createApp, sweep } from './app.js';
+
+const need = k => { const v = process.env[k]; if (!v) { console.error(`Thiếu biến môi trường ${k}. Xem .env.example.`); process.exit(1); } return v; };
+const appKey = Buffer.from(need('APP_KEY'), 'base64');
+if (appKey.length !== 32) { console.error('APP_KEY phải là 32 byte dạng base64. Chạy: npm run init'); process.exit(1); }
+const signupCode = need('SIGNUP_CODE');
+if (signupCode.length < 12) { console.error('SIGNUP_CODE cần ít nhất 12 ký tự.'); process.exit(1); }
+const origin = new URL(need('ORIGIN')).origin;
+if (!origin.startsWith('https:') && new URL(origin).hostname !== 'localhost') { console.error('ORIGIN phải là https (trừ localhost), nếu không vân tay và cookie không an toàn.'); process.exit(1); }
+
+const db = new pg.Pool({ connectionString: need('DATABASE_URL') });
+db.on('error', e => console.error('PostgreSQL:', e.message));
+const schema = await readFile(new URL('./schema.sql', import.meta.url), 'utf8');
+for (let i = 1; ; i++) {
+  try { await db.query(schema); break; }
+  catch (e) { if (i === 15) throw e; console.log('Đang chờ PostgreSQL…'); await new Promise(r => setTimeout(r, 2000)); }
+}
+setInterval(() => sweep(db).catch(e => console.error(e.message)), 3600e3).unref();
+
+const port = Number(process.env.PORT || 3000);
+const server = createApp(db, { origin, appKey, signupCode, trustProxy: Number(process.env.TRUST_PROXY || 0) }).listen(port, () => console.log(`Sổ thu chi: ${origin} (cổng ${port})`));
+for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => server.close(() => db.end().then(() => process.exit(0))));

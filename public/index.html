@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sổ thu chi</title>
+<link rel="icon" href="/icon.svg">
+<link rel="manifest" href="/manifest.json">
+<link rel="stylesheet" href="/fonts/inter/index.css">
+<link rel="stylesheet" href="/fonts/grotesk/index.css">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body class="locked">
+<div id="auth"><aside><b>Sổ thu chi</b><p>Tháng này còn lại bao nhiêu?</p></aside><div id="authBody"></div></div>
+<div class="top">
+  <div class="left">
+    <div class="head">
+      <button class="arrow" id="prev" aria-label="Tháng trước">‹</button>
+      <h1 class="num" id="title">Sổ thu chi</h1>
+      <button class="arrow" id="next" aria-label="Tháng sau">›</button>
+      <button id="today">Tháng này</button>
+    </div>
+    <div class="label" id="leftLabel">Còn lại</div>
+    <div class="big num" id="left">…</div>
+    <div class="flow" id="flow" aria-hidden="true"></div>
+    <dl class="key num">
+      <div><dt><i class="sw" style="background:var(--spent)"></i>Đã chi</dt><dd id="kSpent"></dd></div>
+      <div><dt><i class="sw" style="background:var(--due)"></i>Còn phải chi</dt><dd id="kDue"></dd></div>
+      <div><dt>Tổng thu</dt><dd id="kIn"></dd></div>
+    </dl>
+    <p class="plan num" id="plan" hidden></p>
+  </div>
+  <div class="right">
+    <div class="head">
+      <h2 id="yTitle"></h2>
+      <button class="arrow" id="yPrev" aria-label="Năm trước">‹</button>
+      <button class="arrow" id="yNext" aria-label="Năm sau">›</button>
+    </div>
+    <div class="legend">
+      <span><i class="sw" style="background:var(--thu)"></i>Thu</span>
+      <span><i class="sw" style="background:var(--chi)"></i>Chi</span>
+      <span><i class="sw" style="background:var(--chi);opacity:.38"></i>Màu nhạt: dự kiến</span>
+    </div>
+    <div class="plot num" id="plot"><div id="tip" hidden></div></div>
+    <p class="yearsum num" id="yearsum"></p>
+  </div>
+</div>
+<main>
+  <div id="empty" hidden><p id="emptyText"></p><button class="solid" id="copy"></button></div>
+  <div id="lists"></div>
+  <footer>
+    <p id="state" role="status">Đang tải dữ liệu…</p>
+    <button class="plain" id="retry" hidden>Thử lưu lại</button>
+    <button class="plain" id="export">Tải bản sao lưu</button>
+    <button class="plain" id="import">Nhập từ bản sao lưu</button>
+    <button class="plain" id="openAccount">Tài khoản và bảo mật</button>
+    <button class="plain" id="logout">Đăng xuất</button>
+    <input type="file" id="file" accept=".json,application/json" aria-label="Chọn bản sao lưu" hidden>
+  </footer>
+</main>
+<dialog id="account"></dialog>
+<div id="toast" role="status" hidden><span></span><button></button></div>
+<dialog id="ask"><p id="askText"></p><div><button class="plain" id="askNo">Hủy</button><button class="solid" id="askYes">Thay dữ liệu</button></div></dialog>
+
+<script type="module" src="/app.js"></script>
+</body>
+</html>

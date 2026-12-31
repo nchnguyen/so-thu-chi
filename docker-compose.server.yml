@@ -1,0 +1,28 @@
+# Bản cho máy chủ có Nginx Proxy Manager: không mở cổng nào ra ngoài, thêm sao lưu mỗi đêm.
+services:
+  thuchi-app:
+    container_name: thuchi-app
+    ports: !reset []
+    networks: [default, proxy]
+    security_opt: [no-new-privileges:true]
+  thuchi-db:
+    container_name: thuchi-db
+  thuchi-backup:
+    container_name: thuchi-backup
+    image: postgres:18-alpine
+    restart: unless-stopped
+    user: "1000:1000"
+    init: true
+    depends_on: { thuchi-db: { condition: service_healthy } }
+    environment:
+      TZ: ICT-7
+      PGHOST: thuchi-db
+      PGUSER: thuchi
+      PGDATABASE: thuchi
+      PGPASSWORD: ${DB_PASSWORD}
+    volumes: ["./backup:/backup", "./scripts/backup.sh:/backup.sh:ro"]
+    entrypoint: [sh, /backup.sh]
+networks:
+  proxy:
+    name: n8n-docker_proxy-net
+    external: true
