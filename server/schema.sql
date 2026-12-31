@@ -52,3 +52,36 @@ CREATE TABLE IF NOT EXISTS items (
   PRIMARY KEY (user_id, id)
 );
 CREATE INDEX IF NOT EXISTS items_month ON items (user_id, month);
+-- Ví (tiền có sẵn) và thẻ trả sau
+CREATE TABLE IF NOT EXISTS wallets (
+  user_id       uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+  id            text NOT NULL,
+  kind          text NOT NULL CHECK (kind IN ('cash', 'credit')),
+  name          text NOT NULL DEFAULT '',
+  amount        text NOT NULL DEFAULT '',   -- số dư trước mọi giao dịch đã ghi, chỉ dùng cho 'cash'
+  value         bigint NOT NULL DEFAULT 0,
+  close_day     int CHECK (close_day BETWEEN 1 AND 31),
+  due_day       int CHECK (due_day BETWEEN 1 AND 31),
+  hidden        boolean NOT NULL DEFAULT false,
+  pos           double precision NOT NULL DEFAULT 0,
+  updated_at    timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, id)
+);
+-- mua: quẹt thẻ trả sau; lech: phần chênh khi khớp nợ; chuyen: chuyển tiền giữa hai ví
+CREATE TABLE IF NOT EXISTS moves (
+  user_id       uuid NOT NULL REFERENCES users ON DELETE CASCADE,
+  id            text NOT NULL,
+  kind          text NOT NULL CHECK (kind IN ('mua', 'lech', 'chuyen')),
+  date          text NOT NULL CHECK (date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'),
+  wallet        text NOT NULL,
+  to_wallet     text,
+  name          text NOT NULL DEFAULT '',
+  amount        text NOT NULL DEFAULT '',
+  value         bigint NOT NULL DEFAULT 0,
+  due           text CHECK (due ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'), -- tháng phải trả; NULL = tính theo ngày sao kê
+  updated_at    timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, id)
+);
+-- wallet: ví nhận hoặc chi tiền; card: khoản chi này là trả nợ cho thẻ nào
+ALTER TABLE items ADD COLUMN IF NOT EXISTS wallet text;
+ALTER TABLE items ADD COLUMN IF NOT EXISTS card text;

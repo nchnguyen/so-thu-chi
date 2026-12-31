@@ -80,7 +80,9 @@ main{max-width:1168px;margin:0 auto;padding:24px 24px 80px}
 /* ---------- Danh sách ---------- */
 #empty{display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px;background:var(--soft);border-left:3px solid var(--navy);padding:14px 18px;margin-bottom:26px}
 #empty p{margin:0;flex:1 1 300px;max-width:70ch}
-.tabs{display:flex;gap:26px;border-bottom:1px solid var(--line);margin-bottom:20px}
+.tabbar{display:flex;align-items:center;border-bottom:1px solid var(--line);margin-bottom:20px}
+.tabbar .solid{margin-left:auto}
+.tabs{display:flex;gap:26px;align-self:flex-end}
 .tab{padding:0 2px;min-height:44px;font-size:16px;font-weight:500;color:var(--muted);border-radius:0;margin-bottom:-1px;border-bottom:2px solid transparent}
 .tab:hover{color:var(--ink)}
 .tab[aria-selected=true]{color:var(--ink);font-weight:600;border-color:var(--thu)}
@@ -88,7 +90,7 @@ section{margin-bottom:28px}
 section header{display:flex;align-items:baseline;gap:10px;padding:0 57px 8px 8px;border-bottom:1px solid var(--ink)}
 section header span{color:var(--muted);font-size:13px}
 .tot{margin-left:auto;font-size:17px;font-weight:600}
-.row{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1.3fr) 130px 78px 170px 40px;column-gap:8px;align-items:center;border-bottom:1px solid var(--line);padding:3px 0;grid-template-areas:"name note paid fix amt del" "hint hint hint hint hint ."}
+.row{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1.1fr) 128px 118px 78px 160px 40px;column-gap:8px;align-items:center;border-bottom:1px solid var(--line);padding:3px 0;grid-template-areas:"name note wal paid fix amt del" "hint hint hint hint hint hint ."}
 .row:hover{background:var(--soft)}
 .line{display:contents}
 .row input{width:100%;height:40px;padding:0 8px;border:1px solid transparent;border-radius:4px;background:transparent}
@@ -104,6 +106,31 @@ section header span{color:var(--muted);font-size:13px}
 .paid{grid-area:paid;justify-self:start;min-height:30px;padding:0 10px;font-size:13px;border:1px solid var(--line);white-space:nowrap;background:var(--bg)}
 .paid:hover{border-color:var(--ink)}
 .paid[aria-pressed=true]{background:var(--done);color:var(--done-ink);border-color:transparent;font-weight:500}
+.wal{grid-area:wal;height:30px;width:100%;font:inherit;font-size:13px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:0 4px;cursor:pointer}
+.wal.none{color:var(--muted)}
+.wrow{display:grid;grid-template-columns:minmax(0,1fr) auto 160px 40px;column-gap:8px;align-items:center;border-bottom:1px solid var(--line);padding:3px 0;min-height:52px}
+.wrow:hover{background:var(--soft)}
+.wrow>b{text-align:right;padding-right:9px;font-size:16px;font-weight:500}
+.wrow .paid{grid-area:auto}
+.what{text-align:left;padding:4px 8px;min-width:0}
+.what span{display:block;font-weight:500;overflow-wrap:anywhere}
+.what small{display:block;color:var(--muted);font-size:13px}
+button.what:hover span{text-decoration:underline}
+.acts{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+section>.acts .plain{margin-left:0;padding:0 8px}
+.wrow .link{font-size:13px;min-height:36px}
+.off{color:var(--muted);font-size:14px}
+#sheet{width:min(440px,calc(100vw - 32px));max-width:none;max-height:calc(100dvh - 32px);overflow:auto}
+#sheet .acts{justify-content:flex-start;gap:8px;margin-top:4px}
+#sheet .acts .plain{margin:0}
+.form select{height:44px;font:inherit;font-size:16px;padding:0 8px;border:1px solid var(--muted);border-radius:4px;background:var(--bg);color:var(--ink);width:100%}
+.hist{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.hist li{display:grid;grid-template-columns:minmax(0,1fr) auto 40px;align-items:center;border-bottom:1px solid var(--line)}
+.hist .what{padding:6px 0;font-weight:400;display:block}
+.hist b{font-weight:500}
+.hist .del{grid-area:auto}
+#sheet .form{max-width:none}
+#toast{justify-content:flex-start!important}
 .fix{grid-area:fix;min-height:30px;font-size:13px;color:var(--muted);padding:0 6px}
 .fix[aria-pressed=true]{color:var(--in);font-weight:600}
 .fix:hover,.del:hover{color:var(--ink);background:var(--line)}
@@ -158,9 +185,16 @@ body.locked .top,body.locked main{display:none}
   .now .rest{grid-column:1/-1;border-left:0;border-radius:0 0 3px 3px}
   .now .rest dd:not(.sub){font-size:30px}
   .mid{grid-template-columns:minmax(0,1fr);gap:30px;margin:24px 0 28px}
-  .row{grid-template-columns:auto minmax(0,1fr) 78px 40px;grid-template-areas:"name name amt amt" "hint hint hint hint" "paid note fix del";padding:5px 0}
+  .row{grid-template-columns:auto minmax(0,1fr) 64px 40px;grid-template-areas:"name name amt amt" "hint hint hint hint" "note note note note" "paid wal fix del";padding:5px 0}
   .row input{font-size:16px}
   .paid,.fix{min-height:36px}
+  .wal{height:36px;font-size:16px}
+  .row .note{height:34px}
+  .wrow{grid-template-columns:minmax(0,1fr) auto;padding:6px 0}
+  .wrow>b{grid-column:2;grid-row:1}
+  .wrow>.acts{grid-column:1/-1;padding-left:8px}
+  .wrow .paid{margin-left:0}
+  .tabs{gap:18px}.tabbar .solid{padding:0 12px;font-size:14px;min-height:38px}
   section header{padding-right:9px}
   .paid{margin-left:8px}
 }

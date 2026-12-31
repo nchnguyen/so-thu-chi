@@ -1,6 +1,8 @@
 import { calc } from './calc.js';
 import * as auth from './auth.js';
-import { openItems } from './api.js';
+import { openData } from './api.js';
+import { shift } from './ledger.js';
+import { walletUI } from './wallets.js';
 
 const $ = id => document.getElementById(id);
 const fmt = n => n.toLocaleString('vi-VN');
@@ -21,35 +23,45 @@ const TYPES = {
 };
 
 const PLAN = { chi: 'duchi', thu: 'duthu' };
+const okId = v => typeof v === 'string' && /^[\w-]{1,40}$/.test(v) ? v : null;
+const isQuick = id => id.startsWith('q-'); // ghi bằng nút Ghi chi tiêu
 const isSum = s => /\d.*[+-]/.test(s);
 
 const clean = (x, month) => ({
   month, type: Object.hasOwn(TYPES, x.type) ? x.type : 'chi',
   name: String(x.name ?? ''), amount: String(x.amount ?? ''), note: String(x.note ?? ''),
   fixed: x.fixed === true, paid: /^\d{4}-\d\d-\d\d$/.test(x.paid) ? x.paid : null,
-  pos: Number.isFinite(x.pos) ? x.pos : 0
+  pos: Number.isFinite(x.pos) ? x.pos : 0, wallet: okId(x.wallet), card: okId(x.card)
 });
+const okDay = v => Number.isInteger(v) && v >= 1 && v <= 31 ? v : null;
+const cleanWallet = x => ({ kind: x.kind === 'credit' ? 'credit' : 'cash', name: String(x.name ?? ''), amount: String(x.amount ?? ''), close_day: okDay(x.close_day), due_day: okDay(x.due_day), hidden: x.hidden === true, pos: Number.isFinite(x.pos) ? x.pos : 0 });
+const cleanMove = x => ({ kind: ['mua', 'lech', 'chuyen'].includes(x.kind) ? x.kind : 'mua', date: String(x.date), wallet: x.wallet, to_wallet: okId(x.to_wallet), name: String(x.name ?? ''), amount: String(x.amount ?? ''), due: okMonth(x.due) ? x.due : null });
+const okMove = x => okId(x.wallet) && /^\d{4}-\d\d-\d\d$/.test(x.date);
 
-/* ---------- Dữ liệu: mỗi khoản là một bản ghi items/<id> ---------- */
-let col = null, server = new Map(), confirmed = false, items = [], view = null, busy = false, broken = false;
-let pend = new Map(); // thay đổi chưa gửi: id -> {kind, data, n, at}
+/* ---------- Dữ liệu: khoản (items), ví (wallets), giao dịch (moves); t là tên bảng ---------- */
+let col = null, server = new Map(), confirmed = false, items = [], wallets = [], moves = [], dues = new Map(), view = null, busy = false, broken = false;
+let pend = new Map(); // thay đổi chưa gửi: id -> {t, kind, data, n, at}
 
 function rebuild() {
   const all = new Map(server);
   for (const [id, p] of pend) {
     if (p.kind === 'delete') all.delete(id);
-    else if (p.kind === 'set' || all.has(id)) all.set(id, { ...all.get(id), ...p.data });
+    else if (p.kind === 'set' || all.has(id)) all.set(id, { ...all.get(id), ...p.data, t: p.t });
   }
-  items = [...all].filter(([, d]) => okMonth(d.month)).map(([id, d]) => ({ id, ...clean(d, d.month) }))
-    .sort((a, b) => a.pos - b.pos || (a.id < b.id ? -1 : 1));
+  const of = t => [...all].filter(([, d]) => d.t === t), order = (a, b) => a.pos - b.pos || (a.id < b.id ? -1 : 1);
+  items = of('items').filter(([, d]) => okMonth(d.month)).map(([id, d]) => ({ id, ...clean(d, d.month) })).sort(order);
+  wallets = of('wallets').map(([id, d]) => ({ id, ...cleanWallet(d) })).sort(order);
+  moves = of('moves').filter(([, d]) => okMove(d)).map(([id, d]) => ({ id, ...cleanMove(d) }));
+  dues.clear();
 }
-function queue(id, kind, data) {
+function queue(id, kind, data, t = 'items') {
   const p = pend.get(id);
   if (p && p.kind !== 'delete' && kind === 'update') { Object.assign(p.data, data); p.n++; p.at = Date.now(); }
-  else pend.set(id, { kind, data: { ...data }, n: 1, at: Date.now() });
+  else pend.set(id, { t, kind, data: { ...data }, n: 1, at: Date.now() });
 }
-function change(id, patch) { queue(id, 'update', patch); commit(); }
-function create(x) { const { id, ...data } = x; queue(id, 'set', data); }
+function change(id, patch, t) { queue(id, 'update', patch, t); commit(); }
+function create(x, t) { const { id, ...data } = x; queue(id, 'set', data, t); }
+function remove(id, t) { queue(id, 'delete', {}, t); }
 function commit() { rebuild(); render(); pump(); }
 
 async function pump() {
@@ -60,10 +72,10 @@ async function pump() {
     const [id, p] = pend.entries().next().value;
     const wait = p.at + 500 - Date.now();
     if (wait > 0) { await sleep(wait); continue; }
-    const n = p.n, data = { ...p.data }, ref = col.doc(id);
+    const n = p.n, data = { ...p.data }, ref = col.doc(p.t, id);
     try {
       if (p.kind === 'delete') { await ref.delete(); server.delete(id); }
-      else if (p.kind === 'set') { await ref.set(data); server.set(id, data); }
+      else if (p.kind === 'set') { await ref.set(data); server.set(id, { t: p.t, ...data }); }
       else { await ref.update(data); server.set(id, { ...server.get(id), ...data }); }
       if (pend.get(id) === p && p.n === n) pend.delete(id);
       fails = 0;
@@ -93,12 +105,10 @@ const rows = m => items.filter(x => x.month === m);
 function totals(m) {
   const t = { chi: 0, duchi: 0, thu: 0, duthu: 0, due: 0, wait: 0 };
   for (const x of rows(m)) { const n = calc(x.amount) ?? 0; t[x.type] += n; if (!x.paid && x.type === 'chi') t.due += n; if (!x.paid && x.type === 'thu') t.wait += n; }
+  if (!dues.has(m)) dues.set(m, ui.due(m)); // nợ thẻ phải trả trong tháng, mỗi thẻ một dòng
+  for (const d of dues.get(m)) t.duchi += d.sum;
   t.left = t.thu - t.chi; t.plan = t.left + t.duthu - t.duchi;
   return t;
-}
-function shift(m, by) {
-  const d = new Date(+m.slice(0, 4), +m.slice(5) - 1 + by, 1);
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
 }
 function go(m) { view = m; try { localStorage.setItem('stc-view', m); } catch {} render(); }
 
@@ -109,7 +119,7 @@ const mons = Array.from({ length: 12 }, (_, i) => {
   b.onclick = () => go(`${view.slice(0, 4)}-${pad(i + 1)}`);
   const show = () => {
     const m = `${view.slice(0, 4)}-${pad(i + 1)}`, t = totals(m), tip = $('tip');
-    if (!rows(m).length) return tip.hidden = true;
+    if (!rows(m).length && !t.duchi) return tip.hidden = true;
     const line = (k, v) => { const d = el('div'); d.append(el('span', '', k), el('span', '', fmt(v))); return d; };
     tip.replaceChildren(el('b', '', 'Tháng ' + label(m)), line('Thu', t.thu), line('Chi', t.chi), line('Còn lại', t.left),
       ...(t.duthu || t.duchi ? [line('Dự thu', t.duthu), line('Dự chi', t.duchi)] : []));
@@ -175,23 +185,45 @@ function makeRow(id) {
     return i;
   };
   const name = field('name', 'name', 'Tên khoản'), amt = field('amt num', 'amount', 'Số tiền'), note = field('note', 'note', 'Ghi chú');
-  const hint = el('div', 'hint num'), paid = el('button', 'paid num'), fix = el('button', 'fix', 'Cố định'), del = el('button', 'del', '×');
+  const hint = el('div', 'hint num'), wal = el('select', 'wal'), paid = el('button', 'paid num'), fix = el('button', 'fix', 'Cố định'), del = el('button', 'del', '×');
   amt.placeholder = '0'; note.placeholder = 'Ghi chú';
   fix.title = 'Giữ nguyên số tiền khi chép sang tháng sau';
   del.title = 'Xóa'; del.setAttribute('aria-label', 'Xóa khoản này');
   const showAmt = () => { const n = calc(x.amount); amt.value = n === null || !x.amount.trim() ? x.amount : fmt(n); };
   amt.onfocus = () => { if (isSum(x.amount)) amt.value = x.amount; amt.select(); };
   amt.onblur = () => { showAmt(); update(x); };
+  wal.setAttribute('aria-label', 'Ví hoặc thẻ');
+  wal.onchange = () => {
+    const w = ui.find(wal.value);
+    if (w?.kind !== 'credit') return change(id, { wallet: wal.value || null });
+    // Chi bằng thẻ trả sau: thành một giao dịch của thẻ, cộng vào dòng Dự chi của thẻ đó
+    if (!(calc(x.amount) > 0)) { wal.value = x.wallet ?? ''; return toast('Nhập số tiền trước rồi mới chọn thẻ.'); }
+    const old = x, m = { id: newId(), kind: 'mua', date: x.paid ?? isoToday(), wallet: w.id, to_wallet: null, name: x.name, amount: x.amount, due: x.month };
+    create(m, 'moves'); remove(id); commit();
+    toast(`Đã chuyển ${old.name || 'khoản này'} vào nợ ${w.name}`, 'Hoàn tác', () => { remove(m.id, 'moves'); create(old); commit(); });
+  };
+  let opts = '';
+  const showWal = () => {
+    const cash = ui.live('cash'), mine = x.wallet && ui.find(x.wallet), cards = x.card || TYPES[x.type].col ? [] : ui.live('credit');
+    if (mine && !cash.includes(mine)) cash.push(mine);
+    const key = JSON.stringify([cash, cards].map(l => l.map(w => [w.id, w.name])));
+    if (key !== opts) {
+      opts = key; wal.replaceChildren(new Option('Chọn ví', ''), ...cash.map(w => new Option(w.name, w.id)));
+      if (cards.length) { const g = el('optgroup'); g.label = 'Trả sau'; g.append(...cards.map(w => new Option(w.name, w.id))); wal.append(g); }
+    }
+    wal.value = mine ? x.wallet : ''; wal.classList.toggle('none', !wal.value);
+    wal.hidden = !wallets.length;
+  };
   paid.onclick = () => {
-    const real = TYPES[x.type].real, back = { type: x.type, paid: x.paid };
+    const real = TYPES[x.type].real, back = { type: x.type, paid: x.paid, wallet: x.wallet }, wallet = x.wallet ?? ui.live('cash')[0]?.id ?? null;
     if (!real) return change(id, { paid: x.paid ? null : isoToday() });
-    change(id, { type: real, paid: isoToday() });
-    toast(`Đã chuyển ${x.name || 'khoản này'} sang ${TYPES[real].title}`, 'Hoàn tác', () => change(id, back));
+    change(id, { type: real, paid: isoToday(), wallet });
+    toast(`Đã chuyển ${x.name || 'khoản này'} sang ${TYPES[real].title}${wallet && ui.find(wallet) ? `, ${real === 'chi' ? 'trừ vào' : 'cộng vào'} ${ui.find(wallet).name}` : ''}`, 'Hoàn tác', () => change(id, back));
   };
   fix.onclick = () => change(id, { fixed: !x.fixed });
   del.onclick = () => {
     const old = x;
-    queue(id, 'delete', {}); commit();
+    remove(id); commit();
     toast(`Đã xóa ${old.name || 'khoản chưa đặt tên'}`, 'Hoàn tác', () => { create(old); commit(); });
   };
   function update(next) {
@@ -209,19 +241,20 @@ function makeRow(id) {
     paid.textContent = t.real ? '→ ' + TYPES[t.real].title : x.paid ? `${t.done} ${x.paid.slice(8)}/${x.paid.slice(5, 7)}` : t.todo;
     paid.title = t.real ? `${TYPES[t.real].done} hôm nay: chuyển sang ${TYPES[t.real].title} và ghi ngày` : '';
     t.real ? paid.removeAttribute('aria-pressed') : paid.setAttribute('aria-pressed', !!x.paid);
-    fix.setAttribute('aria-pressed', x.fixed);
+    fix.setAttribute('aria-pressed', x.fixed); fix.hidden = !!x.card; // trả thẻ không chép sang tháng sau
+    showWal();
   }
-  l1.append(name, amt); l2.append(paid, note, fix, del); r.append(l1, hint, l2);
+  l1.append(name, amt); l2.append(paid, note, wal, fix, del); r.append(l1, hint, l2);
   return { r, name, update };
 }
-// Hai tab: Chi (Chi, Dự chi) và Thu (Thu, Dự thu). Nhớ tab đang xem trên thiết bị này.
-const tabs = ['Chi', 'Thu'].map((title, i) => {
+// Ba tab: Chi (Chi, Dự chi), Thu (Thu, Dự thu), Ví và thẻ. Nhớ tab đang xem trên thiết bị này.
+const tabs = ['Chi', 'Thu', 'Ví và thẻ'].map((title, i) => {
   const b = el('button', 'tab', title), panel = el('div', 'panel');
   b.id = 'tab-' + i; panel.id = 'panel-' + i;
   b.setAttribute('role', 'tab'); b.setAttribute('aria-controls', panel.id);
   panel.setAttribute('role', 'tabpanel'); panel.setAttribute('aria-labelledby', b.id);
   b.onclick = () => showTab(i);
-  b.onkeydown = e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { showTab(1 - i); tabs[1 - i].b.focus(); } };
+  b.onkeydown = e => { const k = { ArrowLeft: i + 2, ArrowRight: i + 1 }[e.key]; if (k) { showTab(k % 3); tabs[k % 3].b.focus(); } };
   return { b, panel };
 });
 function showTab(i) {
@@ -230,26 +263,34 @@ function showTab(i) {
 }
 const secs = {};
 for (const [type, t] of Object.entries(TYPES)) {
-  const s = el('section'), h = el('header'), count = el('span'), tot = el('div', 'tot num'), body = el('div'), add = el('button', 'plain', '+ Thêm khoản ' + t.title.toLowerCase());
-  h.append(el('h2', '', t.title), count, tot); s.append(h, body, add); tabs[t.col].panel.append(s);
+  const s = el('section'), h = el('header'), count = el('span'), tot = el('div', 'tot num'), cards = el('div'), body = el('div'), add = el('button', 'plain', '+ Thêm khoản ' + t.title.toLowerCase());
+  h.append(el('h2', '', t.title), count, tot); s.append(h, cards, body, add); tabs[t.col].panel.append(s);
   add.disabled = true;
   add.onclick = () => {
-    const x = newItem(view, type); create(x); commit(); cards.get(x.id).name.focus();
+    const x = newItem(view, type, { wallet: ui.live('cash')[0]?.id }); create(x); commit(); cards.get(x.id).name.focus();
   };
-  secs[type] = { count, tot, body, add };
+  secs[type] = { count, tot, body, add, cards };
 }
 const bar = el('div', 'tabs'); bar.setAttribute('role', 'tablist'); bar.setAttribute('aria-label', 'Danh sách khoản');
 bar.append(...tabs.map(t => t.b));
-$('lists').append(bar, ...tabs.map(t => t.panel));
-let lastTab = 0; try { lastTab = localStorage.getItem('stc-tab') === '1' ? 1 : 0; } catch {}
+const head = el('div', 'tabbar'), quick = el('button', 'solid', 'Ghi chi tiêu');
+quick.id = 'quick'; quick.disabled = true; quick.onclick = () => ui.spend(); head.append(bar, quick);
+$('lists').append(head, ...tabs.map(t => t.panel));
+let lastTab = 0; try { lastTab = [0, 1, 2].find(i => String(i) === localStorage.getItem('stc-tab')) ?? 0; } catch {}
 showTab(lastTab);
 const newItem = (month, type, extra = {}) => ({ id: newId(), ...clean({ type, pos: Math.max(0, ...rows(month).map(x => x.pos)) + 1, ...extra }, month) });
 
+const ui = walletUI({ el, fmt, money, label, today: isoToday, thisMonth, newId, create, change, remove, commit, toast, newItem,
+  items: () => items, wallets: () => wallets, moves: () => moves, view: () => view, ready: () => confirmed });
+
 function drawLists() {
-  const list = rows(view), t = totals(view), seen = new Set(), ready = !!col;
+  const list = rows(view), t = totals(view), seen = new Set(), ready = !!col, debts = dues.get(view);
+  quick.disabled = !confirmed;
   for (const type in TYPES) {
-    const s = secs[type], mine = list.filter(x => x.type === type);
-    s.count.textContent = mine.length ? mine.length + ' khoản' : ''; s.tot.textContent = fmt(t[type]); s.add.disabled = !ready;
+    const s = secs[type], mine = list.filter(x => x.type === type), owe = type === 'duchi' ? debts : [], key = JSON.stringify(owe);
+    if (s.key !== key) { s.key = key; s.cards.replaceChildren(...owe.map(ui.dueRow)); }
+    const count = mine.length + owe.length;
+    s.count.textContent = count ? count + ' khoản' : ''; s.tot.textContent = fmt(t[type]); s.add.disabled = !ready;
     mine.forEach((x, i) => {
       seen.add(x.id);
       if (!cards.has(x.id)) cards.set(x.id, makeRow(x.id));
@@ -266,20 +307,23 @@ function drawLists() {
     $('copy').textContent = `Chép từ tháng ${label(src)}`;
     $('copy').onclick = () => {
       const to = view;
-      // Tháng mới chưa trả, chưa nhận khoản nào nên mọi khoản đều vào dự kiến; bỏ qua dòng trống
-      rows(src).filter(x => x.name.trim() || x.amount.trim()).forEach((x, i) => create(newItem(to, PLAN[x.type] || x.type, { name: x.name, amount: x.fixed ? x.amount : '', fixed: x.fixed, pos: i + 1 })));
+      // Tháng mới chưa trả, chưa nhận khoản nào nên mọi khoản đều vào dự kiến; bỏ qua dòng trống, khoản trả thẻ và chi tiêu lặt vặt
+      rows(src).filter(x => !x.card && !isQuick(x.id) && (x.name.trim() || x.amount.trim())).forEach((x, i) => create(newItem(to, PLAN[x.type] || x.type, { name: x.name, amount: x.fixed ? x.amount : '', fixed: x.fixed, wallet: x.wallet, pos: i + 1 })));
       commit();
     };
   }
 }
-function render() { if (!view) return; drawMonth(); drawYear(); drawLists(); status(); }
+function render() { if (!view) return; drawMonth(); drawYear(); drawLists(); ui.draw(); status(); }
 
 let timer;
+const bread = $('toast');
+$('sheet').addEventListener('close', () => document.body.append(bread));
 function toast(msg, action, fn) {
-  const t = $('toast'), b = t.lastElementChild;
+  const t = bread, b = t.lastElementChild;
   t.firstElementChild.textContent = msg;
   b.hidden = !action; b.textContent = action || '';
   b.onclick = () => { t.hidden = true; fn(); };
+  ($('sheet').open ? $('sheet') : document.body).append(t); // hộp thoại mở thì chỉ thứ nằm trong nó mới bấm được
   t.hidden = false; clearTimeout(timer); timer = setTimeout(() => t.hidden = true, 7000);
 }
 
@@ -289,9 +333,11 @@ function readBackup(raw) {
   const out = {};
   for (const [m, list] of Object.entries(raw.months)) {
     if (!okMonth(m) || !Array.isArray(list)) return null;
-    out[m] = list.filter(x => x && typeof x === 'object').map((x, i) => ({ id: newId(), ...clean(x, m), pos: i + 1 }));
+    out[m] = list.filter(x => x && typeof x === 'object').map((x, i) => ({ id: (x.quick === true ? 'q-' : '') + newId(), ...clean(x, m), pos: i + 1 }));
   }
-  return Object.keys(out).length ? out : null;
+  if (!Object.keys(out).length) return null;
+  const list = (l, ok, fn) => (Array.isArray(l) ? l : []).filter(x => x && okId(x.id) && ok(x)).map(x => ({ id: x.id, ...fn(x) }));
+  return { months: out, wallets: list(raw.wallets, () => true, cleanWallet), moves: Array.isArray(raw.moves) ? list(raw.moves, okMove, cleanMove) : null };
 }
 $('import').onclick = () => $('file').click();
 $('file').onchange = async e => {
@@ -301,13 +347,15 @@ $('file').onchange = async e => {
   let d = null;
   try { d = readBackup(JSON.parse(await f.text())); } catch {}
   if (!d) return toast('File này không phải bản sao lưu của Sổ thu chi.');
-  const ms = Object.keys(d).sort();
-  $('askText').textContent = `Bản sao lưu có ${ms.length} tháng: ${ms.map(label).join(', ')}. Dữ liệu hiện có của các tháng này sẽ bị thay thế, các tháng khác giữ nguyên.`;
+  const ms = Object.keys(d.months).sort();
+  $('askText').textContent = `Bản sao lưu có ${ms.length} tháng: ${ms.map(label).join(', ')}. Dữ liệu hiện có của các tháng này sẽ bị thay thế, các tháng khác giữ nguyên.${d.moves ? ' Ví và toàn bộ giao dịch thẻ cũng được thay bằng bản sao lưu.' : ''}`;
   $('askYes').onclick = () => {
     $('ask').close();
-    const old = items.filter(x => d[x.month]);
-    ms.forEach(m => d[m].forEach(create));
-    old.forEach(x => queue(x.id, 'delete', {}));
+    const old = items.filter(x => d.months[x.month]);
+    ms.forEach(m => d.months[m].forEach(x => create(x)));
+    old.forEach(x => remove(x.id));
+    d.wallets.forEach(w => create(w, 'wallets'));
+    if (d.moves) { const keep = new Set(d.moves.map(m => m.id)); moves.forEach(m => keep.has(m.id) || remove(m.id, 'moves')); d.moves.forEach(m => create(m, 'moves')); }
     commit(); go(ms[0]); toast('Đã nhập bản sao lưu.');
   };
   $('ask').showModal();
@@ -329,8 +377,8 @@ function pickView() {
 auth.onAgain(() => { broken = false; noStore = ''; col?.refresh(); pump(); });
 $('export').onclick = () => {
   const months = {};
-  for (const { id, month, ...x } of items) (months[month] ||= []).push(x);
-  const url = URL.createObjectURL(new Blob([JSON.stringify({ v: 1, view, months }, null, 2)], { type: 'application/json' }));
+  for (const { id, month, ...x } of items) (months[month] ||= []).push(isQuick(id) ? { ...x, quick: true } : x);
+  const url = URL.createObjectURL(new Blob([JSON.stringify({ v: 2, view, months, wallets, moves }, null, 2)], { type: 'application/json' }));
   const a = el('a'); a.href = url; a.download = `so-thu-chi-${isoToday()}.json`; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
@@ -339,8 +387,8 @@ addEventListener('beforeunload', e => { if (pend.size) e.preventDefault(); });
 await auth.enter();
 view = thisMonth(); render();
 let picked = false;
-col = openItems(list => {
-  server = new Map(list.map(({ id, ...d }) => [id, d]));
+col = openData(all => {
+  server = new Map(['items', 'wallets', 'moves'].flatMap(t => all[t].map(({ id, ...d }) => [id, { t, ...d }])));
   confirmed = true; noStore = '';
   rebuild();
   if (!picked) { picked = true; view = pickView(); }

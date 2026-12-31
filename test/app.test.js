@@ -6,6 +6,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { createApp } from '../server/app.js';
 import { totpAt, totpStep } from '../server/crypto.js';
 import { calc } from '../public/calc.js';
+import { dueMonth, cardState, cashBalance } from '../public/ledger.js';
 
 const origin = 'http://localhost:3000', signupCode = 'ma-moi-thu-nghiem', PW = 'mat khau rat dai 1';
 let db, server, base;
@@ -38,7 +39,7 @@ async function signUp(email) {
   return { c, secret, recovery: r.body.recovery };
 }
 const resetTotp = email => db.query('UPDATE users SET totp_last = 0 WHERE email = $1', [email]);
-const item = { month: '2027-01', type: 'chi', name: 'MB', amount: '1.948.753 + 579.000', note: '', fixed: false, paid: null, pos: 1 };
+const item = { month: '2027-01', type: 'chi', name: 'MB', amount: '1.948.753 + 579.000', note: '', fixed: false, paid: null, pos: 1, wallet: null, card: null };
 
 test('TOTP khớp vector RFC 6238', () => {
   const s = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
@@ -116,4 +117,53 @@ test('khóa sau nhiều lần thử sai', async () => {
 test('khóa 2 lớp không lưu dạng đọc được', async () => {
   const { secret } = await signUp('e@a.vn');
   assert.ok(!JSON.stringify((await db.query('SELECT * FROM users')).rows).includes(secret));
+});
+
+test('tháng phải trả theo ngày sao kê và ngày đến hạn', () => {
+  const due = (d, close_day, due_day) => dueMonth(d, { close_day, due_day });
+  assert.equal(due('2027-01-31', null, null), '2027-01');
+  assert.equal(due('2027-01-20', 20, 5), '2027-02'); assert.equal(due('2027-01-21', 20, 5), '2027-03');
+  assert.equal(due('2027-01-10', 10, 25), '2027-01'); assert.equal(due('2027-01-11', 10, 25), '2027-02');
+  assert.equal(due('2027-12-25', 20, 5), '2028-02'); assert.equal(due('2027-02-28', 31, 15), '2027-03');
+});
+test('100 lần quẹt là một khoản dự chi, trả một lần, trả thiếu thì còn nợ', () => {
+  const card = { id: 'm', kind: 'credit', close_day: null, due_day: null };
+  const moves = Array.from({ length: 100 }, (_, i) => ({ id: 'a' + i, kind: 'mua', wallet: 'm', date: '2027-01-15', amount: '30k', due: null }));
+  const pay = amount => ({ type: 'chi', card: 'm', wallet: 'v', amount });
+  let s = cardState(card, moves, [], '2027-01');
+  assert.equal(s.debt, 3e6); assert.deepEqual(s.months, { '2027-01': { sum: 3e6, n: 100 } });
+  s = cardState(card, moves, [pay('2tr')], '2027-01');
+  assert.equal(s.debt, 1e6); assert.equal(s.months['2027-01'].sum, 1e6);
+  assert.deepEqual(cardState(card, moves, [pay('2tr')], '2027-02').months, { '2027-02': { sum: 1e6, n: 34 } }, 'nợ quá hạn dồn sang tháng này');
+  s = cardState(card, moves, [pay('3tr')], '2027-01');
+  assert.equal(s.debt, 0); assert.deepEqual(s.months, {});
+  s = cardState(card, [...moves, { id: 'z', kind: 'lech', wallet: 'm', date: '2027-01-31', amount: '-500000', due: null }], [], '2027-01');
+  assert.equal(s.debt, 2.5e6); assert.equal(s.months['2027-01'].sum, 2.5e6);
+});
+test('số dư ví: thu, chi, chuyển tiền; dự chi chưa trừ', () => {
+  const w = id => ({ id, kind: 'cash', amount: '1000000' });
+  const its = [{ type: 'thu', wallet: 'v', amount: '5tr' }, { type: 'chi', wallet: 'v', amount: '2tr', card: 'm' }, { type: 'duchi', wallet: 'v', amount: '9tr' }, { type: 'chi', wallet: null, amount: '7tr' }];
+  const mv = [{ kind: 'chuyen', wallet: 'v', to_wallet: 'p', amount: '500k' }, { kind: 'mua', wallet: 'v', amount: '1tr' }];
+  assert.equal(cashBalance(w('v'), mv, its), 3.5e6); assert.equal(cashBalance(w('p'), mv, its), 1.5e6);
+});
+test('ví và giao dịch: chỉ của mình, dữ liệu sai bị từ chối', async () => {
+  const { c: a } = await signUp('v1@a.vn'), { c: b } = await signUp('v2@a.vn');
+  assert.equal((await client()('GET', '/all')).status, 401);
+  assert.equal((await a('PUT', '/wallets/h', { kind: 'credit', name: 'HSBC', close_day: 20, due_day: 5 })).status, 200);
+  assert.equal((await a('PUT', '/moves/x', { kind: 'mua', date: '2027-01-02', wallet: 'h', amount: '500k' })).status, 200);
+  assert.deepEqual((await b('GET', '/all')).body, { items: [], wallets: [], moves: [] });
+  assert.equal((await b('PATCH', '/moves/x', { amount: '1' })).status, 404);
+  await b('DELETE', '/wallets/h');
+  const all = (await a('GET', '/all')).body;
+  assert.equal(all.wallets[0].close_day, 20); assert.equal(all.moves[0].amount, '500k');
+  for (const [u, d] of [['/wallets/k', { kind: 'x' }], ['/wallets/k', { kind: 'credit', close_day: 32 }], ['/moves/k', { kind: 'mua', wallet: 'h' }], ['/moves/k', { kind: 'mua', wallet: 'h', date: '2027-01-02', due: 'x' }], ['/users/k', {}]])
+    assert.ok((await a('PUT', u, d)).status >= 400, u);
+});
+test('nâng cấp bảng cũ giữ nguyên dữ liệu và chạy lại được', async () => {
+  const old = new PGlite(), sql = await readFile(new URL('../server/schema.sql', import.meta.url), 'utf8');
+  await old.exec(sql.slice(0, sql.indexOf('-- Ví (tiền có sẵn)')));
+  await old.exec("INSERT INTO users (email, password) VALUES ('a', 'b'); INSERT INTO items (user_id, id, month, type, name, value) SELECT id, 'k', '2027-01', 'chi', 'HSBC', 6628676 FROM users");
+  await old.exec(sql); await old.exec(sql);
+  assert.deepEqual((await old.query('SELECT name, value::int AS value, wallet, card FROM items')).rows, [{ name: 'HSBC', value: 6628676, wallet: null, card: null }]);
+  await old.close();
 });

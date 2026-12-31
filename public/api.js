@@ -12,15 +12,15 @@ export async function call(method, url, body) {
   throw Object.assign(new Error(data.error || 'Máy chủ gặp lỗi. Hãy thử lại.'), { code, status: res.status });
 }
 
-// Danh sách khoản: tải khi mở, khi quay lại tab và mỗi phút, để thấy thay đổi từ thiết bị khác
-export function openItems(next, fail) {
+// Khoản, ví và giao dịch: tải khi mở, khi quay lại tab và mỗi phút, để thấy thay đổi từ thiết bị khác
+export function openData(next, fail) {
   let writes = 0, loading = false;
   async function refresh() {
     if (loading) return;
     loading = true;
     let again = false;
     try {
-      const at = writes, list = await call('GET', '/items');
+      const at = writes, list = await call('GET', '/all');
       if (at === writes) next(list); else again = true; // vừa có ghi xen vào, bản tải này đã cũ
     } catch (e) { e.code === 'revoked' ? onExpired() : fail(e); }
     loading = false;
@@ -37,6 +37,6 @@ export function openItems(next, fail) {
   refresh();
   return {
     refresh,
-    doc: id => ({ set: d => write('PUT', '/items/' + id, d), update: d => write('PATCH', '/items/' + id, d), delete: () => write('DELETE', '/items/' + id) })
+    doc: (table, id) => { const u = `/${table}/${id}`; return { set: d => write('PUT', u, d), update: d => write('PATCH', u, d), delete: () => write('DELETE', u) }; }
   };
 }

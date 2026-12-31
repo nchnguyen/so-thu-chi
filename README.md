@@ -64,3 +64,9 @@ docker compose stop thuchi-app
 docker exec -i thuchi-db pg_restore -U thuchi -d thuchi --clean --if-exists < backup/thuchi-NGAY.dump
 docker compose start thuchi-app
 ```
+
+## Ví và thẻ
+
+- Ví (`cash`) có số dư; thẻ trả sau (`credit`) có số nợ. Bảng `wallets` giữ danh sách, bảng `moves` giữ các lần quẹt thẻ, chuyển tiền và khớp nợ.
+- Quẹt thẻ chỉ tăng nợ. Nợ phải trả trong tháng hiện thành một dòng Dự chi cho mỗi thẻ.
+- Trả thẻ là một khoản Chi có cột `card`; tiền trả trừ vào khoản đến hạn sớm nhất trước. Cách tính nằm trong `public/ledger.js`.

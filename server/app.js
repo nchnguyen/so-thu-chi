@@ -244,42 +244,62 @@ export function createApp(db, cfg) {
     res.clearCookie(CID, cookie).json({ stage: 'full' });
   });
 
-  /* ---------- Các khoản thu chi ---------- */
+  /* ---------- Khoản thu chi, ví và giao dịch: cùng một cách đọc ghi ---------- */
   const str = max => v => typeof v === 'string' && v.length <= max;
-  const FIELDS = {
-    month: v => /^\d{4}-(0[1-9]|1[0-2])$/.test(v), type: v => ['chi', 'duchi', 'thu', 'duthu'].includes(v),
-    name: str(200), amount: str(200), note: str(1000), fixed: v => typeof v === 'boolean',
-    paid: v => v === null || (typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v)), pos: Number.isFinite
+  const like = re => v => typeof v === 'string' && re.test(v);
+  const opt = f => v => v === null || f(v);
+  const bool = v => typeof v === 'boolean', day = v => Number.isInteger(v) && v >= 1 && v <= 31;
+  const MONTH = like(/^\d{4}-(0[1-9]|1[0-2])$/), DATE = like(/^\d{4}-\d\d-\d\d$/), ID = like(/^[\w-]{1,40}$/);
+  const TABLES = {
+    items: {
+      must: ['month', 'type'], base: { name: '', amount: '', value: 0, note: '', fixed: false, paid: null, pos: 0, wallet: null, card: null },
+      fields: { month: MONTH, type: v => ['chi', 'duchi', 'thu', 'duthu'].includes(v), name: str(200), amount: str(200), note: str(1000),
+        fixed: bool, paid: opt(DATE), pos: Number.isFinite, wallet: opt(ID), card: opt(ID) }
+    },
+    wallets: {
+      must: ['kind'], base: { name: '', amount: '', value: 0, close_day: null, due_day: null, hidden: false, pos: 0 },
+      fields: { kind: v => ['cash', 'credit'].includes(v), name: str(60), amount: str(200), close_day: opt(day), due_day: opt(day), hidden: bool, pos: Number.isFinite }
+    },
+    moves: {
+      must: ['kind', 'date', 'wallet'], base: { to_wallet: null, name: '', amount: '', value: 0, due: null },
+      fields: { kind: v => ['mua', 'lech', 'chuyen'].includes(v), date: DATE, wallet: ID, to_wallet: opt(ID), name: str(200), amount: str(200), due: opt(MONTH) }
+    }
   };
-  const fields = body => {
-    const out = {};
-    for (const k in FIELDS) if (body[k] !== undefined) { if (!FIELDS[k](body[k])) throw bad('Dữ liệu chưa hợp lệ: ' + k); out[k] = body[k]; }
-    if ('amount' in out) out.value = calc(out.amount) ?? 0;
-    return out;
-  };
-  const itemId = req => { if (!/^[\w-]{1,40}$/.test(req.params.id)) throw bad('Mã khoản chưa hợp lệ.'); return req.params.id; };
+  const itemId = req => { if (!ID(req.params.id)) throw bad('Mã khoản chưa hợp lệ.'); return req.params.id; };
+  const list = (t, user) => q(`SELECT id, ${Object.keys(TABLES[t].fields)} FROM ${t} WHERE user_id = $1`, user);
 
-  api.get('/items', need('full'), async (req, res) =>
-    res.json(await q('SELECT id, month, type, name, amount, note, fixed, paid, pos FROM items WHERE user_id = $1', req.user.id)));
-  api.put('/items/:id', need('full'), async (req, res) => {
-    const f = { name: '', amount: '', value: 0, note: '', fixed: false, paid: null, pos: 0, ...fields(req.body) };
-    if (!f.month || !f.type) throw bad('Thiếu tháng hoặc loại.');
-    const k = Object.keys(f);
-    await q(`INSERT INTO items (user_id, id, ${k}) VALUES ($1, $2, ${k.map((_, i) => '$' + (i + 3))})
-      ON CONFLICT (user_id, id) DO UPDATE SET updated_at = now(), ${k.map(c => `${c} = excluded.${c}`)}`, req.user.id, itemId(req), ...Object.values(f));
-    res.json({});
+  api.get('/all', need('full'), async (req, res) => {
+    const names = Object.keys(TABLES), got = await Promise.all(names.map(t => list(t, req.user.id)));
+    res.json(Object.fromEntries(names.map((t, i) => [t, got[i]])));
   });
-  api.patch('/items/:id', need('full'), async (req, res) => {
-    const f = fields(req.body), k = Object.keys(f);
-    if (!k.length) throw bad('Không có gì để lưu.');
-    const ok = await one(`UPDATE items SET updated_at = now(), ${k.map((c, i) => `${c} = $${i + 3}`)} WHERE user_id = $1 AND id = $2 RETURNING id`, req.user.id, itemId(req), ...Object.values(f));
-    if (!ok) throw new Fail(404, 'Khoản này không còn.');
-    res.json({});
-  });
-  api.delete('/items/:id', need('full'), async (req, res) => {
-    await q('DELETE FROM items WHERE user_id = $1 AND id = $2', req.user.id, itemId(req));
-    res.json({});
-  });
+  for (const [t, { must, base, fields }] of Object.entries(TABLES)) {
+    const read = body => {
+      const out = {};
+      for (const k in fields) if (body[k] !== undefined) { if (!fields[k](body[k])) throw bad('Dữ liệu chưa hợp lệ: ' + k); out[k] = body[k]; }
+      if ('amount' in out) out.value = calc(out.amount) ?? 0;
+      return out;
+    };
+    api.get('/' + t, need('full'), async (req, res) => res.json(await list(t, req.user.id)));
+    api.put(`/${t}/:id`, need('full'), async (req, res) => {
+      const f = { ...base, ...read(req.body) };
+      if (must.some(k => !f[k])) throw bad('Thiếu thông tin: ' + must.join(', '));
+      const k = Object.keys(f);
+      await q(`INSERT INTO ${t} (user_id, id, ${k}) VALUES ($1, $2, ${k.map((_, i) => '$' + (i + 3))})
+        ON CONFLICT (user_id, id) DO UPDATE SET updated_at = now(), ${k.map(c => `${c} = excluded.${c}`)}`, req.user.id, itemId(req), ...Object.values(f));
+      res.json({});
+    });
+    api.patch(`/${t}/:id`, need('full'), async (req, res) => {
+      const f = read(req.body), k = Object.keys(f);
+      if (!k.length) throw bad('Không có gì để lưu.');
+      const ok = await one(`UPDATE ${t} SET updated_at = now(), ${k.map((c, i) => `${c} = $${i + 3}`)} WHERE user_id = $1 AND id = $2 RETURNING id`, req.user.id, itemId(req), ...Object.values(f));
+      if (!ok) throw new Fail(404, 'Khoản này không còn.');
+      res.json({});
+    });
+    api.delete(`/${t}/:id`, need('full'), async (req, res) => {
+      await q(`DELETE FROM ${t} WHERE user_id = $1 AND id = $2`, req.user.id, itemId(req));
+      res.json({});
+    });
+  }
   api.use(() => { throw new Fail(404, 'Không có địa chỉ này.'); });
 
   /* ---------- Trang tĩnh ---------- */
