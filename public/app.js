@@ -3,6 +3,7 @@ import * as auth from './auth.js';
 import { openData } from './api.js';
 import { shift, viaAI } from './ledger.js';
 import { walletUI } from './wallets.js';
+import { photoUI } from './photo.js';
 
 const $ = id => document.getElementById(id);
 const fmt = n => n.toLocaleString('vi-VN');
@@ -236,7 +237,7 @@ function makeRow(id) {
     const bad = n === null && on !== amt;
     amt.setAttribute('aria-invalid', bad);
     hint.className = 'hint num' + (bad ? ' err' : '');
-    hint.textContent = bad ? 'Chưa đọc được số này' : isSum(x.amount) ? (on === amt ? (n === null ? '' : '= ' + fmt(n)) : x.amount) : viaAI(id) && 'Ghi từ ảnh qua ' + viaAI(id);
+    hint.textContent = bad ? 'Chưa đọc được số này' : isSum(x.amount) ? (on === amt ? (n === null ? '' : '= ' + fmt(n)) : x.amount) : viaAI(id);
     hint.hidden = !hint.textContent;
     paid.textContent = t.real ? '→ ' + TYPES[t.real].title : x.paid ? `${t.done} ${x.paid.slice(8)}/${x.paid.slice(5, 7)}` : t.todo;
     paid.title = t.real ? `${TYPES[t.real].done} hôm nay: chuyển sang ${TYPES[t.real].title} và ghi ngày` : '';
@@ -281,7 +282,9 @@ showTab(lastTab);
 const newItem = (month, type, extra = {}) => ({ id: newId(), ...clean({ type, pos: Math.max(0, ...rows(month).map(x => x.pos)) + 1, ...extra }, month) });
 
 const ui = walletUI({ el, fmt, money, label, today: isoToday, thisMonth, newId, create, change, remove, commit, toast, newItem,
-  items: () => items, wallets: () => wallets, moves: () => moves, view: () => view, ready: () => confirmed });
+  items: () => items, wallets: () => wallets, moves: () => moves, view: () => view, ready: () => confirmed, photo: () => canRead && photo.buttons() });
+let canRead = false; // máy chủ có khóa đọc ảnh
+const photo = photoUI({ el, fmt, toast, today: isoToday, post: (u, b) => col.post(u, b), refresh: () => col.refresh() }, ui.kit);
 
 function drawLists() {
   const list = rows(view), t = totals(view), seen = new Set(), ready = !!col, debts = dues.get(view);
@@ -389,7 +392,7 @@ view = thisMonth(); render();
 let picked = false;
 col = openData(all => {
   server = new Map(['items', 'wallets', 'moves'].flatMap(t => all[t].map(({ id, ...d }) => [id, { t, ...d }])));
-  confirmed = true; noStore = '';
+  confirmed = true; noStore = ''; canRead = all.photo === true;
   rebuild();
   if (!picked) { picked = true; view = pickView(); }
   render(); if (pend.size) pump();

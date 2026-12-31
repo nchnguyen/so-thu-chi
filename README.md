@@ -80,6 +80,8 @@ Gửi ảnh chụp màn hình giao dịch vào nhóm, bot đọc bằng Claude r
 - Chỉ nhận ảnh từ `TELEGRAM_CHAT` và `TELEGRAM_USERS`. App không lưu ảnh; ảnh có đi qua Telegram và Anthropic, và DeepSeek khi phải dùng dự phòng.
 - Có `DEEPSEEK_API_KEY` thì khi Claude lỗi hoặc hết tiền, DeepSeek đọc thay; khoản đó chỉ được ghi sau khi người dùng xem lại và bấm Ghi.
 
+Trong app cũng gửi ảnh được: Thêm giao dịch, rồi Chụp ảnh hoặc Chọn ảnh (`public/photo.js`, `POST /api/photo`). Chỉ cần `ANTHROPIC_API_KEY`, không cần Telegram. Mỗi tài khoản đọc tối đa 100 ảnh một ngày.
+
 Cài đặt:
 
 1. Tạo bot bằng @BotFather, thêm vào nhóm riêng và cho làm admin.

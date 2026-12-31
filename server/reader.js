@@ -12,13 +12,15 @@ const schema = ids => {
     properties: { transactions: { type: 'array', items: { type: 'object', additionalProperties: false, required: Object.keys(p), properties: p } } }
   };
 };
-const system = (accounts, today, owner) => `Bạn đọc ảnh chụp màn hình giao dịch của ngân hàng, ví điện tử, sàn mua sắm ở Việt Nam và chép lại thành dữ liệu cho sổ thu chi cá nhân của người gửi ảnh.
+const system = (accounts, today, owner) => `Bạn đọc ảnh chụp màn hình giao dịch của ngân hàng, ví điện tử, sàn mua sắm, hoặc ảnh chụp hóa đơn, biên lai giấy ở Việt Nam, và chép lại thành dữ liệu cho sổ thu chi cá nhân của người gửi ảnh.
 
 Tài khoản của người gửi (id: tên, loại):
 ${accounts.map(a => `- ${a.id}: ${a.name}, ${a.kind === 'credit' ? 'trả sau' : 'tiền có sẵn'}`).join('\n')}
 ${owner ? `Tên chủ tài khoản: ${owner} (trên ảnh thường viết hoa, không dấu).\n` : ''}Hôm nay là ${today}, theo năm-tháng-ngày.
 
 Mỗi giao dịch riêng biệt là một phần tử trong transactions. Một giao dịch có thể hiện nhiều lần trên cùng ảnh, ví dụ tin nhắn biến động và thẻ thông báo thành công cùng số tiền: chỉ chép một lần. Ảnh không có giao dịch nào thì trả về danh sách rỗng.
+
+Hóa đơn, biên lai giấy: cả tờ là một giao dịch chi, không tách từng món. amount là tổng phải trả sau giảm giá và thuế, không phải tiền khách đưa hay tiền thối. status là success khi đó là hóa đơn đã tính tiền; phiếu tạm tính, phiếu gọi món thì unclear. account để null, trừ khi tờ giấy cho biết trả bằng thẻ hoặc ví nào của người gửi. ref để null, trừ khi có mã giao dịch thẻ hoặc chuyển khoản.
 
 Các trường:
 - status: success khi ảnh cho thấy giao dịch đã thành công, gồm cả dòng biến động số dư đã ghi nhận; failed khi thất bại hoặc bị hủy; pending khi đang xử lý; unclear khi không thấy trạng thái, ví dụ màn hình còn chờ xác nhận.

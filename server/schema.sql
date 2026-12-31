@@ -98,6 +98,8 @@ CREATE TABLE IF NOT EXISTS intake (
   created_at    timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (user_id, id)
 );
+ALTER TABLE intake DROP CONSTRAINT IF EXISTS intake_source_check;
+ALTER TABLE intake ADD CONSTRAINT intake_source_check CHECK (source IN ('telegram', 'claude', 'app'));
 CREATE INDEX IF NOT EXISTS intake_ref ON intake (user_id, ref);
 -- Trạng thái từng tin của bot Telegram: bản nháp đang chờ trả lời, hoặc khoản đã ghi còn sửa được. Không lưu ảnh
 CREATE TABLE IF NOT EXISTS telegram_drafts (

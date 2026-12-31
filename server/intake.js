@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
    hỏi lại hay bỏ qua nằm ở đây, nên Telegram và Claude luôn xử lý giống nhau.
    Bản nháp: {status: success|failed|pending, kind: chi|thu|chuyen|tra_the, amount, date, time, account, to_account, name, note, ref}
    Kết quả:  {status: saved|duplicate|ask|skipped, text, id?, missing?, choices?}; choices là các tài khoản để chọn */
-const PREFIX = { telegram: 'tg-', claude: 'cl-' };
+const PREFIX = { telegram: 'tg-', claude: 'cl-', app: 'ap-' };
 const fmt = n => n.toLocaleString('vi-VN');
 const showDate = d => d.split('-').reverse().join('/');
 const cut = (v, max) => typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '';

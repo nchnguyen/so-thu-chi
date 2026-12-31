@@ -4,12 +4,14 @@ import { fileURLToPath } from 'node:url';
 import { generateRegistrationOptions, verifyRegistrationResponse, generateAuthenticationOptions, verifyAuthenticationResponse } from '@simplewebauthn/server';
 import * as C from './crypto.js';
 import { calc } from '../public/calc.js';
+import { createIntake, todayVN } from './intake.js';
+import { trouble } from './reader.js';
 
 const path = p => fileURLToPath(new URL(p, import.meta.url));
 class Fail extends Error { constructor(status, message) { super(message); this.status = status; } }
 const bad = m => new Fail(400, m);
 
-/** db: đối tượng có query(sql, params) -> {rows}. cfg: {origin, appKey, signupCode, trustProxy} */
+/** db: đối tượng có query(sql, params) -> {rows}. cfg: {origin, appKey, signupCode, trustProxy, read, intake}; read đọc ảnh, không có thì app ẩn nút ảnh */
 export function createApp(db, cfg) {
   const q = async (sql, ...params) => (await db.query(sql, params)).rows;
   const one = async (...a) => (await q(...a))[0];
@@ -18,6 +20,7 @@ export function createApp(db, cfg) {
   const cookie = { httpOnly: true, secure, sameSite: 'strict', path: '/' };
   const dummy = C.hashPassword(C.token()); // để email không tồn tại cũng tốn thời gian như thật
 
+  const intake = cfg.intake ?? createIntake(db);
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', cfg.trustProxy ?? 0);
@@ -64,14 +67,14 @@ export function createApp(db, cfg) {
     res.cookie(SID, t, { ...cookie, maxAge: mins * 60000 });
     return C.sha(t);
   }
-  // Đếm cả lần này; quá số lần trong 15 phút thì chặn
-  async function limit(key, max) {
-    const { count } = await one(`INSERT INTO attempts VALUES ($1, 1, now() + interval '15 minutes')
+  // Đếm cả lần này; quá số lần trong khoảng thời gian thì chặn
+  async function limit(key, max, mins = 15, message = 'Thử sai quá nhiều lần. Hãy đợi 15 phút rồi thử lại.') {
+    const { count } = await one(`INSERT INTO attempts VALUES ($1, 1, now() + $2 * interval '1 minute')
       ON CONFLICT (key) DO UPDATE SET
         count = CASE WHEN attempts.reset_at < now() THEN 1 ELSE attempts.count + 1 END,
         reset_at = CASE WHEN attempts.reset_at < now() THEN excluded.reset_at ELSE attempts.reset_at END
-      RETURNING count`, key);
-    if (count > max) throw new Fail(429, 'Thử sai quá nhiều lần. Hãy đợi 15 phút rồi thử lại.');
+      RETURNING count`, key, mins);
+    if (count > max) throw new Fail(429, message);
   }
   const unlimit = key => q('DELETE FROM attempts WHERE key = $1', key);
   const text = (v, max = 200) => { if (typeof v !== 'string' || !v || v.length > max) throw bad('Thiếu thông tin hoặc thông tin quá dài.'); return v; };
@@ -270,7 +273,7 @@ export function createApp(db, cfg) {
 
   api.get('/all', need('full'), async (req, res) => {
     const names = Object.keys(TABLES), got = await Promise.all(names.map(t => list(t, req.user.id)));
-    res.json(Object.fromEntries(names.map((t, i) => [t, got[i]])));
+    res.json({ ...Object.fromEntries(names.map((t, i) => [t, got[i]])), photo: !!cfg.read });
   });
   for (const [t, { must, base, fields }] of Object.entries(TABLES)) {
     const read = body => {
@@ -300,6 +303,40 @@ export function createApp(db, cfg) {
       res.json({});
     });
   }
+
+  /* ---------- Ghi từ ảnh. Ảnh chỉ nằm trong bộ nhớ lúc đọc, không lưu lại ---------- */
+  api.post('/photo', need('full'), express.raw({ type: 'image/*', limit: '8mb' }), async (req, res) => {
+    if (!cfg.read) throw new Fail(404, 'Máy chủ chưa có khóa để đọc ảnh.');
+    if (!Buffer.isBuffer(req.body)) throw bad('Chưa nhận được ảnh.');
+    const accounts = await intake.accounts(req.user.id);
+    if (!accounts.length) throw bad('Thêm ví hoặc thẻ trước rồi mới ghi từ ảnh được.');
+    await limit('photo:' + req.user.id, 100, 24 * 60, 'Hôm nay đã đọc 100 ảnh. Hãy nhập tay, hoặc thử lại ngày mai.');
+    let got, timer;
+    try { // trả lời trước khi Cloudflare tự ngắt ở giây 100, để không báo lỗi mà lại vẫn ghi
+      got = await Promise.race([cfg.read(req.body, { accounts, today: todayVN() }), new Promise((_, no) => timer = setTimeout(() => no(Object.assign(new Error('Đọc ảnh quá lâu nên đã dừng, chưa ghi gì. Hãy thử lại.'), { say: true })), 80000))]);
+    } catch (e) {
+      if (!e.say) console.error('Đọc ảnh:', e.status ?? '', e.message);
+      throw new Fail(422, e.say ? e.message : `Chưa đọc được ảnh, chưa ghi gì: Claude ${trouble(e)}. Hãy thử lại sau, hoặc nhập tay.`);
+    } finally { clearTimeout(timer); }
+    if (res.destroyed) return; // người dùng đã rời đi: không ghi khi họ không thấy kết quả
+    const list = [];
+    for (const d of got.transactions.slice(0, 20)) {
+      const draft = { ...d, ...(got.instead && { check: `Claude ${got.instead} nên DeepSeek đọc thay.` }) };
+      list.push({ draft: d, result: await intake.record(req.user.id, draft, 'app') });
+    }
+    res.json({ list, more: Math.max(0, got.transactions.length - 20) });
+  });
+  const DRAFT = ['status', 'kind', 'amount', 'date', 'time', 'account', 'to_account', 'name', 'note', 'ref'];
+  api.post('/photo/save', need('full'), async (req, res) => {
+    const { draft: d, confirm, picked, old } = req.body;
+    if (!d || typeof d !== 'object' || (old !== undefined && !ID(old))) throw bad('Dữ liệu chưa hợp lệ.');
+    const draft = Object.fromEntries(DRAFT.map(k => [k, d[k] ?? null])), opt = { confirm: confirm === true, picked: picked === true };
+    res.json(old ? await intake.replace(req.user.id, old, draft, 'app', opt) : await intake.record(req.user.id, draft, 'app', opt));
+  });
+  api.post('/photo/undo', need('full'), async (req, res) => {
+    if (!ID(req.body.id)) throw bad('Mã khoản chưa hợp lệ.');
+    res.json({ done: await intake.undo(req.user.id, req.body.id) });
+  });
   api.use(() => { throw new Fail(404, 'Không có địa chỉ này.'); });
 
   /* ---------- Trang tĩnh ---------- */

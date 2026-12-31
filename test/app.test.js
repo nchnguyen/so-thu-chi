@@ -13,11 +13,11 @@ import { calc } from '../public/calc.js';
 import { dueMonth, cardState, cashBalance, viaAI } from '../public/ledger.js';
 
 const origin = 'http://localhost:3000', signupCode = 'ma-moi-thu-nghiem', PW = 'mat khau rat dai 1';
-let db, server, base;
+let db, server, base, reading; // reading: AI giả đọc ảnh
 before(async () => {
   db = new PGlite();
   await db.exec(await readFile(new URL('../server/schema.sql', import.meta.url), 'utf8'));
-  await new Promise(r => server = createApp(db, { origin, appKey: randomBytes(32), signupCode }).listen(0, r));
+  await new Promise(r => server = createApp(db, { origin, appKey: randomBytes(32), signupCode, read: (...a) => reading(...a) }).listen(0, r));
   base = `http://localhost:${server.address().port}/api`;
 });
 after(async () => { server.close(); server.closeAllConnections(); await db.close(); });
@@ -30,6 +30,7 @@ function client() {
     if (set) { c.raw = set; jar = set.split(';')[0]; }
     return { status: r.status, body: await r.json() };
   };
+  c.photo = async (body = Buffer.from([0xff, 0xd8, 1]), type = 'image/jpeg', from = origin) => { const r = await fetch(base + '/photo', { method: 'POST', headers: { origin: from, cookie: jar, 'content-type': type }, body }); return { status: r.status, body: await r.json() }; };
   c.jar = v => v === undefined ? jar : (jar = v);
   return c;
 }
@@ -156,7 +157,7 @@ test('ví và giao dịch: chỉ của mình, dữ liệu sai bị từ chối',
   assert.equal((await client()('GET', '/all')).status, 401);
   assert.equal((await a('PUT', '/wallets/h', { kind: 'credit', name: 'HSBC', close_day: 20, due_day: 5 })).status, 200);
   assert.equal((await a('PUT', '/moves/x', { kind: 'mua', date: '2027-01-02', wallet: 'h', amount: '500k', note: 'ăn tối' })).status, 200);
-  assert.deepEqual((await b('GET', '/all')).body, { items: [], wallets: [], moves: [] });
+  assert.deepEqual((await b('GET', '/all')).body, { items: [], wallets: [], moves: [], photo: true });
   assert.equal((await b('PATCH', '/moves/x', { amount: '1' })).status, 404);
   await b('DELETE', '/wallets/h');
   const all = (await a('GET', '/all')).body;
@@ -199,8 +200,8 @@ test('ảnh: thu, chi, quẹt thẻ, hoàn tiền, chuyển tiền, trả thẻ 
   const d = await all(), x = d.items.find(i => i.id === first.id), pay = d.items.find(i => i.card);
   assert.deepEqual([x.month, x.type, x.amount, x.paid, x.wallet, x.fixed, x.pos], ['2027-01', 'chi', '85.000', '2027-01-15', 'vcb', false, 1]);
   assert.deepEqual([pay.name, pay.card, pay.type], ['Trả Momo trả sau', 'sau', 'chi']);
-  assert.ok(x.id.startsWith('q-') && x.id.length <= 40); assert.equal(viaAI(x.id), 'Telegram');
-  assert.ok(d.moves.every(m => viaAI(m.id) === 'Telegram')); assert.equal(viaAI('q-mabc123'), ''); assert.equal(viaAI('w-vcb'), '');
+  assert.ok(x.id.startsWith('q-') && x.id.length <= 40); assert.equal(viaAI(x.id), 'Ghi từ ảnh qua Telegram');
+  assert.ok(d.moves.every(m => viaAI(m.id) === 'Ghi từ ảnh qua Telegram')); assert.equal(viaAI('q-mabc123'), ''); assert.equal(viaAI('w-vcb'), '');
 });
 test('ảnh: gửi trùng không ghi hai lần, kể cả cùng lúc và từ hai nơi', async () => {
   const { c, user, box, shot, all } = await book('ai2@a.vn');
@@ -422,4 +423,47 @@ test('dự phòng: bot cho xem lại, sửa được, bấm Ghi mới ghi', asyn
   await by(); await t.tap('Sửa'); const n = [...t.msgs.values()].at(-1); await t.tap('Số tiền', n); await t.reply('90k'); assert.match(n.text, /90\.000/); await t.tap('Ghi', n); assert.equal(await count(), 2);
   await by({ amount: 90000, name: 'Khác' }); await t.tap('Vẫn ghi'); assert.match(t.last().text, /Kiểm tra trước khi ghi/, 'trả lời câu trùng rồi vẫn phải xem lại'); await t.tap('Bỏ qua'); assert.equal(await count(), 2);
   await t.photo(Object.assign(new Error('credit balance is too low'), { status: 400 })); assert.match(t.last().text, /chưa ghi gì: Claude đã hết tiền/);
+});
+
+/* ---------- Ghi từ ảnh trong app ---------- */
+test('trong app: đọc rõ thì ghi, chưa rõ thì trả bản nháp để điền form, sửa và hoàn tác', async () => {
+  const { c, all, user } = await book('app1@a.vn'), day = new Date(Date.now() - 864e5).toISOString().slice(0, 10), D = { ...DRAFT, date: day };
+  let next, ctx; reading = async (img, x) => { ctx = x; assert.ok(Buffer.isBuffer(img) && img[0] === 0xff); if (next instanceof Error) throw next; return next; };
+  const count = async () => { const d = await all(); return d.items.length + d.moves.length; };
+  assert.equal((await all()).photo, true);
+  next = { transactions: [{ ...D, ref: 'APP0000001' }, { ...D, account: null, amount: 7000 }] };
+  let r = await c.photo(); assert.equal(r.status, 200); assert.deepEqual(r.body.list.map(x => x.result.status), ['saved', 'ask']); assert.equal(ctx.accounts.length, 4);
+  const [a, b] = r.body.list; assert.equal(viaAI(a.result.id), 'Ghi từ ảnh trong app'); assert.ok(a.result.id.length <= 40); assert.equal(await count(), 1);
+  const save = x => c('POST', '/photo/save', x);
+  r = await save({ draft: { ...b.draft, account: 'sau' }, confirm: false, picked: false }); assert.equal(r.body.status, 'saved'); assert.equal(await count(), 2);
+  r = await save({ old: r.body.id, draft: { ...b.draft, account: 'vcb', amount: 8000 } }); assert.equal(r.body.status, 'saved'); assert.equal(await count(), 2, 'sửa không thêm khoản');
+  assert.equal((await c.photo()).body.list[0].result.status, 'duplicate');
+  next = { transactions: [{ ...D, amount: 61000 }], instead: 'đã hết tiền hoặc chạm hạn mức' }; r = await c.photo();
+  assert.equal(r.body.list[0].result.check, true); assert.match(r.body.list[0].result.text, /DeepSeek/); assert.equal(await count(), 2, 'DeepSeek đọc thì chưa ghi');
+  assert.equal((await save({ draft: { ...r.body.list[0].draft, amount: 9000 } })).body.status, 'saved');
+  assert.equal((await c('POST', '/photo/undo', { id: a.result.id })).body.done, true); assert.equal(await count(), 2);
+  await c('PUT', '/items/tay', { ...item, month: day.slice(0, 7) }); assert.equal((await c('POST', '/photo/undo', { id: 'tay' })).body.done, false, 'không xóa khoản nhập tay');
+  for (const bad of [{}, { draft: 'x' }, { draft: D, old: '../x' }]) assert.equal((await save(bad)).status, 400);
+  assert.equal((await save({ draft: { ...D, amount: '1; DROP', name: {} } })).body.status, 'ask');
+  next = Object.assign(new Error('bí mật'), { status: 401 }); r = await c.photo(); assert.equal(r.status, 422, 'lỗi khóa API không được hiểu là hết phiên'); assert.match(r.body.error, /từ chối khóa/); assert.doesNotMatch(r.body.error, /bí mật/);
+});
+test('trong app: chỉ người đăng nhập đủ 2 lớp gửi được, có giới hạn, không đụng sổ người khác', async () => {
+  let n = 0; reading = async () => { n++; return { transactions: [{ ...DRAFT, date: new Date().toISOString().slice(0, 10) }] }; };
+  assert.equal((await client().photo()).status, 401);
+  const half = client(); await half('POST', '/login', { email: 'app1@a.vn', password: PW }); assert.equal((await half.photo()).status, 401);
+  for (const u of ['/photo/save', '/photo/undo']) assert.equal((await half('POST', u, { id: 'x' })).status, 401);
+  const { c } = await signUp('app2@a.vn'); assert.equal((await c.photo()).status, 400, 'chưa có ví thì không gọi AI');
+  await c('PUT', '/wallets/vcb', { kind: 'cash', name: 'VCB' });
+  assert.equal((await c.photo(undefined, 'image/jpeg', 'https://xau.vn')).status, 403); assert.equal((await c.photo('x', 'text/plain')).status, 400);
+  assert.equal((await c.photo(Buffer.alloc(9e6))).status, 413); assert.equal(n, 0);
+  const id = (await c.photo()).body.list[0].result.id; assert.ok(id); assert.equal(n, 1);
+  const { c: d } = await signUp('app3@a.vn'); assert.equal((await d('POST', '/photo/undo', { id })).body.done, false); assert.equal((await d('POST', '/photo/save', { old: id, draft: DRAFT })).body.status, 'gone');
+  assert.equal((await c('GET', '/items')).body.length, 1);
+  await db.query("UPDATE attempts SET count = 100 WHERE key LIKE 'photo:%'"); assert.equal((await c.photo()).status, 429); assert.equal(n, 1);
+});
+test('trong app: cột nguồn cũ được mở rộng, chạy schema lại nhiều lần không hỏng', async () => {
+  const sql = await readFile(new URL('../server/schema.sql', import.meta.url), 'utf8');
+  await db.exec("DELETE FROM intake WHERE source = 'app'; ALTER TABLE intake DROP CONSTRAINT intake_source_check; ALTER TABLE intake ADD CONSTRAINT intake_source_check CHECK (source = ANY (ARRAY['telegram', 'claude']))");
+  await db.exec(sql); await db.exec(sql);
+  assert.match((await db.query("SELECT pg_get_constraintdef(oid) AS d FROM pg_constraint WHERE conname = 'intake_source_check'")).rows[0].d, /app/);
 });

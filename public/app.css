@@ -135,6 +135,19 @@ section>.acts .plain{margin-left:0;padding:0 8px}
 .kinds input:focus-visible+span{outline:2px solid var(--thu);outline-offset:2px;position:relative;z-index:1}
 .form .check{display:flex;align-items:center;gap:10px;cursor:pointer;min-height:32px}
 .form .check input{width:20px;height:20px;margin:0;accent-color:var(--navy)}
+.shoot{display:flex;flex-wrap:wrap;justify-content:flex-start;gap:8px}
+.shoot .outline{flex:1 1 130px}
+.shoot small{flex-basis:100%;color:var(--muted);font-size:13px}
+.shots{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.shots li{padding:12px 0;border-bottom:1px solid var(--line)}
+.shots .n{padding:10px 0 0;border:0;color:var(--muted);font-size:13px}
+.form .shots p,.form .warn{color:var(--ink);white-space:pre-line;overflow-wrap:anywhere}
+.shots .bad p{color:var(--bad)!important}
+#sheet .shots .acts{margin-top:10px}
+.shots .acts button{min-height:40px}
+.form .warn{background:var(--soft);border-left:3px solid var(--navy);padding:10px 14px}
+.pic summary{cursor:pointer;color:var(--in);font-weight:500;min-height:32px}
+.form .pic img{width:100%;height:auto;max-height:70vh;object-fit:contain;padding:0}
 .hist{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
 .hist li{display:grid;grid-template-columns:minmax(0,1fr) auto 40px;align-items:center;border-bottom:1px solid var(--line)}
 .hist .what{padding:6px 0;font-weight:400;display:block}

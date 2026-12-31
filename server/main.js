@@ -24,16 +24,18 @@ for (let i = 1; ; i++) {
 }
 setInterval(() => sweep(db).catch(e => console.error(e.message)), 3600e3).unref();
 
-const port = Number(process.env.PORT || 3000);
-const server = createApp(db, { origin, appKey, signupCode, trustProxy: Number(process.env.TRUST_PROXY || 0) }).listen(port, () => console.log(`Sổ thu chi: ${origin} (cổng ${port})`));
-
-// Bot Telegram: chỉ chạy khi có TELEGRAM_TOKEN
 const env = process.env, owner = env.OWNER_NAME;
 const claude = env.ANTHROPIC_API_KEY && createReader(new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, timeout: 40000, maxRetries: 1 }), { model: env.READ_MODEL || undefined, owner });
 const read = claude && env.DEEPSEEK_API_KEY ? withBackup(claude, createReader(createDeepseek(env.DEEPSEEK_API_KEY), { model: 'deepseek-flash', owner })) : claude;
+const intake = createIntake(db); // app và bot dùng chung một hàng đợi, để cùng một ảnh gửi hai nơi không ghi hai lần
+
+const port = Number(process.env.PORT || 3000);
+const server = createApp(db, { origin, appKey, signupCode, trustProxy: Number(process.env.TRUST_PROXY || 0), read, intake }).listen(port, () => console.log(`Sổ thu chi: ${origin} (cổng ${port})`));
+
+// Bot Telegram: chỉ chạy khi có TELEGRAM_TOKEN
 const bot = !env.TELEGRAM_TOKEN ? null : createBot({ // compose truyền chuỗi rỗng khi chưa khai báo
   db, token: env.TELEGRAM_TOKEN, chat: env.TELEGRAM_CHAT, users: (env.TELEGRAM_USERS ?? '').split(/[\s,]+/).filter(Boolean), email: env.BOOK_EMAIL,
-  intake: createIntake(db), read
+  intake, read
 });
 bot?.start();
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => bot?.stop() || server.close(() => db.end().then(() => process.exit(0))));
