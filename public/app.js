@@ -216,17 +216,35 @@ function makeRow(id) {
   l1.append(name, amt); l2.append(paid, note, fix, del); r.append(l1, hint, share, l2);
   return { r, name, update };
 }
-const cols = [el('div'), el('div')], secs = {};
+// Hai tab: Chi (Chi, Dự chi) và Thu (Thu, Dự thu). Nhớ tab đang xem trên thiết bị này.
+const tabs = ['Chi', 'Thu'].map((title, i) => {
+  const b = el('button', 'tab', title), panel = el('div', 'panel');
+  b.id = 'tab-' + i; panel.id = 'panel-' + i;
+  b.setAttribute('role', 'tab'); b.setAttribute('aria-controls', panel.id);
+  panel.setAttribute('role', 'tabpanel'); panel.setAttribute('aria-labelledby', b.id);
+  b.onclick = () => showTab(i);
+  b.onkeydown = e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { showTab(1 - i); tabs[1 - i].b.focus(); } };
+  return { b, panel };
+});
+function showTab(i) {
+  tabs.forEach(({ b, panel }, k) => { b.setAttribute('aria-selected', k === i); b.tabIndex = k === i ? 0 : -1; panel.hidden = k !== i; });
+  try { localStorage.setItem('stc-tab', i); } catch {}
+}
+const secs = {};
 for (const [type, t] of Object.entries(TYPES)) {
   const s = el('section'), h = el('header'), count = el('span'), tot = el('div', 'tot num'), body = el('div'), add = el('button', 'plain', '+ Thêm khoản ' + t.title.toLowerCase());
-  h.append(el('h2', '', t.title), count, tot); s.append(h, body, add); cols[t.col].append(s);
+  h.append(el('h2', '', t.title), count, tot); s.append(h, body, add); tabs[t.col].panel.append(s);
   add.disabled = true;
   add.onclick = () => {
     const x = newItem(view, type); create(x); commit(); cards.get(x.id).name.focus();
   };
   secs[type] = { count, tot, body, add };
 }
-$('lists').append(...cols);
+const bar = el('div', 'tabs'); bar.setAttribute('role', 'tablist'); bar.setAttribute('aria-label', 'Danh sách khoản');
+bar.append(...tabs.map(t => t.b));
+$('lists').append(bar, ...tabs.map(t => t.panel));
+let lastTab = 0; try { lastTab = localStorage.getItem('stc-tab') === '1' ? 1 : 0; } catch {}
+showTab(lastTab);
 const newItem = (month, type, extra = {}) => ({ id: newId(), ...clean({ type, pos: Math.max(0, ...rows(month).map(x => x.pos)) + 1, ...extra }, month) });
 
 function drawLists() {

@@ -66,7 +66,11 @@ main{max-width:1240px;margin:0 auto;padding:34px 24px 90px}
 #empty{display:flex;flex-wrap:wrap;align-items:center;gap:14px 24px;background:var(--mint);color:var(--mint-ink);border-radius:12px;padding:20px 22px;margin-bottom:30px}
 #empty p{margin:0;flex:1 1 300px;max-width:66ch}
 .solid{background:var(--ink);color:var(--bg);font-weight:600;padding:0 20px}
-#lists{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 48px;align-items:start}
+.panel{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 48px;align-items:start}
+.tabs{display:flex;gap:4px;padding:4px;margin-bottom:28px;background:var(--soft);border-radius:12px;max-width:380px}
+.tab{flex:1;font:700 18px/1 "Space Grotesk Variable",sans-serif;color:var(--muted)}
+.tab:hover{color:var(--ink)}
+.tab[aria-selected=true]{background:var(--mint);color:var(--mint-ink)}
 section{margin-bottom:34px}
 section header{display:flex;align-items:baseline;gap:10px;padding-bottom:10px;border-bottom:2px solid var(--ink)}
 section h2{font-size:24px;line-height:1.1}
@@ -104,14 +108,15 @@ dialog::backdrop{background:#000a}
 dialog p{margin:0 0 20px}
 dialog div{display:flex;justify-content:flex-end;gap:10px}
 @media (max-width:860px){
-  .top,#lists{grid-template-columns:minmax(0,1fr)}
+  .top,.panel{grid-template-columns:minmax(0,1fr)}
+  .tabs{max-width:none}
   .left,.right{padding:16px 20px 26px}
   .left .label{padding-top:18px}
   .big{font-size:clamp(46px,13.5vw,96px)}
   .plot{min-height:210px}
   main{padding:26px 20px 90px}
 }
-@media (max-width:460px){.key{grid-template-columns:repeat(2,auto)}.key dd{font-size:17px}.fix{padding:0 4px}}
+@media (max-width:460px){.mon small{font-size:12px;letter-spacing:-.04em}.key{grid-template-columns:repeat(2,auto)}.key dd{font-size:17px}.fix{padding:0 4px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 
 /* ---------- Đăng nhập ---------- */
